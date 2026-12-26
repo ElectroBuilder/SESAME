@@ -37,9 +37,13 @@
     </Content>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\MiiEditor.cs" Link="MiiEditor.cs"/>
+    <Compile Include="..\Shared\RecompWindow.cs" Link="RecompWindow.cs"/>
+    <Compile Include="..\Shared\GameOperations.cs" Link="GameOperations.cs"/>
+    <Compile Include="..\Shared\LibraryTransfer.cs" Link="LibraryTransfer.cs"/>
+    <Compile Include="..\Shared\TerminalKeys.cs" Link="TerminalKeys.cs"/>
+    <Compile Include="..\Shared\PackOperations.cs" Link="PackOperations.cs"/>
+    <Compile Include="..\Shared\StoreDownloads.cs" Link="StoreDownloads.cs"/>
     <ProjectReference Include="..\Sesame.Core\Sesame.Core.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
   </ItemGroup>
 </Project>

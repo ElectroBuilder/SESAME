@@ -17,51 +17,63 @@ public sealed class GameLibrary
     public EdenLayout Eden { get; private set; } = new();
     public IReadOnlyList<RomSystemFolder> Systems { get; private set; } = [];
 
-    public IReadOnlyList<GameEntry> Scan(DeckClient client, AppCatalog catalog)
+    public (IReadOnlyList<GameEntry> Games, Dictionary<string, IReadOnlyList<string>> Mods) ScanWithMods(
+        DeckClient client, AppCatalog catalog, IReadOnlyList<RomFileHit>? snapshot = null)
+    {
+        var games = Scan(client, catalog, snapshot);
+        var mods = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var game in games)
+        {
+            if (string.IsNullOrEmpty(game.TitleId) || string.IsNullOrEmpty(game.ModPath) || mods.ContainsKey(game.TitleId)) continue;
+            try
+            {
+                mods[game.TitleId] = client.Exists(game.ModPath)
+                    ? client.List(game.ModPath).Where(item => item.IsDirectory).Select(item => item.Name).ToList()
+                    : [];
+            }
+            catch { /* A missing mod folder must not hide an otherwise readable game. */ }
+        }
+        return (games, mods);
+    }
+
+    public IReadOnlyList<GameEntry> Scan(DeckClient client, AppCatalog catalog, IReadOnlyList<RomFileHit>? snapshot = null)
     {
         Eden = DiscoverEden(client, catalog);
         var games = new List<GameEntry>();
         var primary = Eden.Primary;
-        var files = RomScan.ListFiles(client, catalog);
+        var files = snapshot ?? RomScan.ListFiles(client, catalog);
         Systems = RomScan.Systems;
+
+        var exists = new Dictionary<string, bool>();
+        var populated = new Dictionary<string, bool>();
+        bool Exists(string path) => exists.TryGetValue(path, out var value) ? value : exists[path] = client.Exists(path);
+        bool Populated(string? path) => !string.IsNullOrEmpty(path) && (populated.TryGetValue(path, out var value)
+            ? value : populated[path] = Exists(path) && client.List(path).Count > 0);
 
         foreach (var rom in RomScan.PickPrimary(files))
         {
-            if (SkipNames.Contains(rom.FileName)) continue;
+            if (rom.SystemFolder == RomScan.Review || SkipNames.Contains(rom.FileName)) continue;
             var innerFile = rom.InnerFileName;
             var titleProbe = innerFile ?? rom.FileName;
-            var titleId = ExtractTitleId(titleProbe) ?? GuessTitleId(titleProbe, catalog.TitleIds);
-            var display = DisplayName(titleProbe, titleId, catalog);
+            var titleId = rom.SystemFolder == "switch"
+                ? ExtractTitleId(titleProbe) ?? GuessTitleId(titleProbe, catalog.TitleIds) : null;
+            var display = LibraryTitle(rom, catalog);
             var system = rom.SystemLabel;
             var gameId = PlatformId.TryExtractLibraryMetadata(system, titleProbe, out var parsedGameId)
                 ? parsedGameId : (PlatformId?)null;
-            var entry = BuildEntry(client, catalog, display, rom.FileName, system,
+            var entry = BuildEntry(catalog, display, rom.FileName, system,
                 rom.FullPath, titleId, gameId, primary);
             entry.InnerFileName = innerFile;
-            if (RomHackLog.TryGet(rom.FullPath, out var loggedTitle, out var loggedKind))
-            {
-                if (string.Equals(loggedKind, "translation", StringComparison.OrdinalIgnoreCase))
-                {
-                    entry.IsTranslation = true;
-                    entry.DisplayName = StoreGame.LooksLikeTranslation(display)
-                        ? display
-                        : StoreGame.StripVariant(display) + " (NL)";
-                }
-                else
-                {
-                    entry.IsRomHack = true;
-                    entry.DisplayName = loggedTitle + " (ROM-hack)";
-                }
-            }
-            else if (StoreGame.LooksLikeTranslation(rom.FileName))
-            {
-                entry.IsTranslation = true;
-            }
+            entry.IsTranslation = StoreGame.LooksLikeTranslation(display);
+            entry.IsRomHack = RomHackLog.TryGet(rom.FullPath, out _, out var kind) &&
+                !string.Equals(kind, "translation", StringComparison.OrdinalIgnoreCase);
             entry.Identity = catalog.ResolveStoreGame(entry.DisplayName, system,
                 titleId, entry.IsTranslation);
             entry.GameId ??= entry.Identity.GameId;
             entry.TexturePath = TexturePathFor(entry.DisplayName, system, titleId, catalog, entry.GameId);
-            entry.HasTextures = DirectoryExistsWithChildren(client, entry.TexturePath);
+            entry.HasTextures = Populated(entry.TexturePath);
+            entry.HasMods = !DiscPackRouting.IsDiscSystem(system) && Populated(entry.ModPath);
+            entry.HasSaves = !string.IsNullOrEmpty(entry.SavePath) && Exists(entry.SavePath);
             games.Add(entry);
         }
 
@@ -174,7 +186,7 @@ public sealed class GameLibrary
         return new EdenLayout { UsersRoot = root, Users = users };
     }
 
-    private GameEntry BuildEntry(DeckClient client, AppCatalog catalog, string display, string fileName,
+    private static GameEntry BuildEntry(AppCatalog catalog, string display, string fileName,
         string system, string romPath, string? titleId, PlatformId? gameId, EdenUser? primary)
     {
         var folded = StoreGame.FoldSystem(system);
@@ -184,7 +196,6 @@ public sealed class GameLibrary
             : folded == "ps1" ? EmulatorPaths.ModsRoot("duckstation")
             : folded == "ps2" ? EmulatorPaths.ModsRoot("pcsx2") : null;
         var savePath = SavePathFor(system, titleId, primary, catalog);
-        var texturePath = TexturePathFor(display, system, titleId, catalog, gameId);
         return new GameEntry
         {
             DisplayName = display,
@@ -195,20 +206,24 @@ public sealed class GameLibrary
             GameId = gameId,
             ModPath = modPath,
             SavePath = savePath,
-            TexturePath = texturePath,
             SaveAccountName = primary?.Name,
-            // Disc mod roots are shared and do not prove that this individual game owns a mod.
-            HasMods = !DiscPackRouting.IsDiscSystem(system) && DirectoryExistsWithChildren(client, modPath),
-            HasSaves = !string.IsNullOrEmpty(savePath) && client.Exists(savePath),
-            HasTextures = DirectoryExistsWithChildren(client, texturePath),
-            Identity = catalog.ResolveStoreGame(display, system, titleId)
         };
     }
 
-    private static bool DirectoryExistsWithChildren(DeckClient client, string? path)
+    internal static string LibraryTitle(RomFileHit file, AppCatalog catalog)
     {
-        if (string.IsNullOrEmpty(path) || !client.Exists(path)) return false;
-        return client.List(path).Count > 0;
+        if (RomHackLog.TryGet(file.FullPath, out var logged, out var kind))
+            return kind.Equals("translation", StringComparison.OrdinalIgnoreCase)
+                ? StoreGame.StripVariant(logged) + " (NL)" : logged + " (ROM hack)";
+        var name = file.InnerFileName ?? file.FileName;
+        var id = file.SystemFolder == "switch" ? ExtractTitleId(name) : null;
+        var title = string.IsNullOrWhiteSpace(file.LocalTitle) ? DisplayName(name, id, catalog) : file.LocalTitle;
+        if (string.IsNullOrWhiteSpace(title)) title = Path.GetFileNameWithoutExtension(name);
+        if (StoreGame.LooksLikeTranslation(file.FileName) && !StoreGame.LooksLikeTranslation(title))
+            title += " (NL)";
+        var disc = Regex.Match(name, @"[\[(](?:disc|disk)\s*(\d+)(?:\s+of\s+\d+)?[\])]", RegexOptions.IgnoreCase);
+        if (disc.Success && !Regex.IsMatch(title, @"\b(?:Disc|Disk)\s*\d+", RegexOptions.IgnoreCase)) title += " (Disc " + disc.Groups[1].Value + ")";
+        return title;
     }
 
     private static string? GuessTitleId(string fileName, IReadOnlyDictionary<string, string> titles)
@@ -219,7 +234,7 @@ public sealed class GameLibrary
         foreach (var (id, name) in titles)
         {
             if (name.Length <= bestLen) continue;
-            if (stem.Contains(name, StringComparison.OrdinalIgnoreCase))
+            if (StoreGame.FoldTitle(RomNameCleaner.Clean(fileName)) == StoreGame.FoldTitle(name))
             {
                 bestId = id;
                 bestLen = name.Length;

@@ -94,7 +94,7 @@ public static class SystemCatalog
             "Nintendo - Nintendo DS"),
         P("3ds", "Nintendo 3DS", "Nintendo 3DS", 30,
             ["3ds", "n3ds", "citra"],
-            [".3ds", ".cia", ".cxi", ".3dsx", ".app"],
+            [".3ds", ".cci", ".cia", ".cxi", ".3dsx", ".app"],
             ["azahar", "lime3ds", "citra"],
             [],
             "Nintendo - Nintendo 3DS"),
@@ -155,17 +155,21 @@ public static class SystemCatalog
             ["xbox"],
             [".iso", ".xiso"],
             ["xemu"],
-            [])
+            []),
+        P("x360", "Xbox 360", "Xbox 360", 30,
+            ["x360", "xbox360", "xbox 360"], [".iso"], ["xenia"], []),
+        P("ps3", "PlayStation 3", "Sony PlayStation 3", 30,
+            ["ps3", "playstation3"], [".iso"], ["rpcs3"], [])
     ];
 
     private static readonly Dictionary<string, SystemProfile> ByFolder =
         All.SelectMany(p => p.Folders.Select(f => (f, p)))
             .ToDictionary(x => x.f, x => x.p, StringComparer.OrdinalIgnoreCase);
 
-    private static readonly Dictionary<string, SystemProfile> ByExt =
+    private static readonly Dictionary<string, SystemProfile[]> ByExt =
         All.SelectMany(p => p.Extensions.Select(e => (e, p)))
             .GroupBy(x => x.e, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().p, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(g => g.Key, g => g.Select(x => x.p).ToArray(), StringComparer.OrdinalIgnoreCase);
 
     public static SystemProfile? FromFolder(string folder)
     {
@@ -181,10 +185,13 @@ public static class SystemCatalog
             string.Equals(StoreGame.FoldSystem(f), slug, StringComparison.OrdinalIgnoreCase)));
     }
 
+    public static IReadOnlyList<SystemProfile> Candidates(string fileName) =>
+        ByExt.GetValueOrDefault(Path.GetExtension(fileName)) ?? [];
+
     public static SystemProfile? FromExtension(string fileName)
     {
-        var ext = Path.GetExtension(fileName);
-        return ext.Length == 0 ? null : ByExt.GetValueOrDefault(ext);
+        var options = Candidates(fileName);
+        return options.Count == 1 ? options[0] : null;
     }
 
     public static SystemProfile Resolve(string folder, string fileName) =>

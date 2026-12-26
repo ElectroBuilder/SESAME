@@ -36,14 +36,12 @@ public partial class MainWindow : Window
     private bool _busy;
     private int _navGen;
     private bool _workOpen;
-    private readonly List<PackHit> _storeQueue = new();
-    private bool _drainingStoreQueue;
     private uint _termCols = 120;
     private uint _termRows = 32;
     private bool _termUi;
     private MiiView? _miiPanel;
 
-    public ObservableCollection<RemoteItem> Files { get; } = new();
+    private IReadOnlyList<RemoteItem> _folderItems = [];
     public ObservableCollection<GameEntry> Games { get; } = new();
 
     public MainWindow()
@@ -51,15 +49,22 @@ public partial class MainWindow : Window
         InitializeComponent();
         Title = AppBrand.WindowTitle + " " + AppVersion.Label;
         VersionText.Text = AppVersion.Label;
-        FileList.ItemsSource = Files;
         GameList.ItemsSource = Games;
-        ListColumns.Attach(FileList, Files, properties: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Name"] = nameof(RemoteItem.Label),
-            ["Size"] = nameof(RemoteItem.Size),
-            ["Modified"] = nameof(RemoteItem.LastWrite)
-        });
+        FileKind.ItemsSource = FileWorkspace.Filters;
+        FileOrder.ItemsSource = FileWorkspace.Orders;
+        FileKind.SelectedIndex = FileOrder.SelectedIndex = 0;
+        FileKind.SelectionChanged += (_, _) => FilterFiles();
+        FileOrder.SelectionChanged += (_, _) => FilterFiles();
+        FileHidden.Click += (_, _) => FilterFiles();
+        FileSearch.TextChanged += (_, _) => FilterFiles();
+        FileList.SelectionChanged += (_, _) => FileStats();
+        FileStats();
+        System.Windows.Data.CollectionViewSource.GetDefaultView(Games).Filter = item =>
+            item is GameEntry row && LibraryManager.Matches(row, GameSearch.Text);
         ListColumns.Attach(GameList, Games);
+        GameSearch.TextChanged += (_, _) => ListColumns.Refresh(GameList);
+        GameList.SelectionChanged += (_, _) => UpdateGameActions();
+        UpdateGameActions();
         _profiles.Load(_catalog.Profiles);
         _pins.Load();
         RebuildTargets();
@@ -67,16 +72,29 @@ public partial class MainWindow : Window
         LoadTerminalPref();
         ResetTerminal("Connect to the Steam Deck to run commands and scripts.");
         StorePanel.SetGames(_catalog.StoreGames, []);
+        OptimizerPanel.ImportRequested += PickGames;
         OptimizerPanel.Attach(_client, _catalog);
-        OptimizerPanel.StatusChanged += SetStatus;
+        OptimizerPanel.StatusChanged += text => { SetStatus(text); RefreshDashboard(); };
+        OptimizerPanel.LibraryScanned += async (files, games) =>
+        {
+            AppsPanel.SetApps(games.Where(g => g.ShortcutKind == ShortcutKind.App).ToList());
+            await ScanGamesLibraryAsync(false, files);
+        };
         AppsPanel.Attach(_client);
         AppsPanel.StatusChanged += SetStatus;
         AppsPanel.ManualChanged += OptimizerPanel.UpsertManual;
         AppsPanel.ManualRemoved += OptimizerPanel.RemoveManual;
         DashPanel.OpenTab += OpenDashboardTab;
+        DashPanel.ReviewRequested += filter =>
+        {
+            MainTabs.SelectedIndex = TabOptimize;
+            OptimizerPanel.ShowFilter(filter);
+        };
         DashPanel.ScanRequested += () => _ = DashboardScanAsync();
+        StorePanel.ScanRequested += () => _ = DashboardScanAsync();
         DashPanel.OptimizeRequested += () => _ = DashboardOptimizeAsync();
         DashPanel.SettingsRequested += () => Settings_Click(this, new RoutedEventArgs());
+        StorePanel.CanStartDownload = () => !_busy && !_drainingStoreQueue && !OtherWork;
         StorePanel.InstallRequested += EnqueueStoreInstall;
         StorePanel.DeleteRequested += hit => _ = DeletePackAsync(hit);
         StorePanel.ToggleRequested += (hit, enabled) => _ = TogglePackAsync(hit, enabled);
@@ -84,12 +102,26 @@ public partial class MainWindow : Window
         _client.ShellOutput += text => Dispatcher.BeginInvoke(() => AppendTerminal(text));
         Closing += (_, e) =>
         {
-            if (_miiPanel?.IsWorking != true) return;
+            if (_busy || StorePanel.Working || _drainingStoreQueue)
+            {
+                e.Cancel = true;
+                SetStatus("Finish the current operation before closing SESAME.");
+                return;
+            }
+            if (_miiPanel?.IsWorking != true)
+            {
+                if (_miiPanel?.CanLeave() == false) e.Cancel = true;
+                return;
+            }
             e.Cancel = true;
             MessageBox.Show(this, "Wait for the Mii operation to finish before closing SESAME.", "Mii operation");
         };
-        Closed += (_, _) => _client.Dispose();
-        Loaded += (_, _) => _ = StartupConnectAsync();
+        Closed += (_, _) => { OptimizerPanel.CancelBackgroundScan(); _client.Dispose(); };
+        Loaded += (_, _) =>
+        {
+            RefreshDashboard();
+            _ = StartupConnectAsync();
+        };
     }
 
     private MiiView EnsureMiiPanel()
@@ -99,7 +131,7 @@ public partial class MainWindow : Window
         _miiPanel = new MiiView();
         _miiPanel.Attach(_client);
         _miiPanel.StatusChanged += SetStatus;
-        _miiPanel.CanStartOperation = () => !_busy && !_drainingStoreQueue;
+        _miiPanel.CanStartOperation = () => !_busy && !StorePanel.Working && !_drainingStoreQueue;
         _miiPanel.BusyChanged += busy =>
         {
             HeaderControls.IsEnabled = !busy;
@@ -157,9 +189,12 @@ public partial class MainWindow : Window
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
-        var win = new SettingsWindow(_client) { Owner = this };
+        var previous = System.Text.Json.JsonSerializer.Serialize(LibraryPaths.Current);
+        var win = new SettingsWindow(_client) { Owner = this, CanUpdate = () => !_busy && !_drainingStoreQueue && !OtherWork && _miiPanel?.HasDraft != true };
         win.ShowDialog();
         OptimizerPanel.OnSettingsClosed(win.KeyChanged, win.LaunchersChanged);
+        if (_client.IsConnected && (win.LaunchersChanged || previous != System.Text.Json.JsonSerializer.Serialize(LibraryPaths.Current)))
+            _ = OptimizerPanel.RefreshAfterImportAsync();
         BuildQuickAccess();
     }
 
@@ -173,7 +208,7 @@ public partial class MainWindow : Window
         try
         {
             var path = TerminalPrefPath();
-            if (File.Exists(path) &&
+            if (!File.Exists(path) ||
                 string.Equals(File.ReadAllText(path).Trim(), "hidden", StringComparison.OrdinalIgnoreCase))
             {
                 ApplyTerminalVisible(false);
@@ -301,7 +336,12 @@ public partial class MainWindow : Window
         int wakeAttempts = 8,
         bool manageOverlay = true)
     {
-        if (_busy) return;
+        if (_busy || StorePanel.Working || _drainingStoreQueue || _miiPanel?.IsWorking == true) return;
+        if (_client.ActiveProfile != null)
+        {
+            if (_miiPanel?.CanLeave() == false) return;
+            EndSession();
+        }
         var chosen = selected.Clone();
         var fallback = trySiblings
             ? _profiles.Profiles
@@ -357,6 +397,7 @@ public partial class MainWindow : Window
 
         // List home first so the UI unlocks; MAC/layout must NOT hold the SSH gate beforehand.
         var home = _client.Home;
+        _back.Clear();
         var gen = ++_navGen;
         await NavigateAsync(home, push: false, gen);
 
@@ -519,17 +560,31 @@ public partial class MainWindow : Window
 
     private void Disconnect_Click(object sender, RoutedEventArgs e)
     {
-        if (_miiPanel?.IsWorking == true)
+        if (_busy || StorePanel.Working || _drainingStoreQueue || _miiPanel?.IsWorking == true)
         {
-            MessageBox.Show(this, "Wait for the Mii operation to finish before disconnecting.", "Mii operation");
+            MessageBox.Show(this, "Wait for the current operation to finish before disconnecting.", "Mii operation");
             return;
         }
+        if (_miiPanel?.CanLeave() == false) return;
+        EndSession();
+    }
+
+    private void EndSession()
+    {
         OptimizerPanel.CancelBackgroundScan();
         AppsPanel.Clear();
         _miiPanel?.OnDisconnected();
+        ++_navGen;
         _client.Disconnect();
-        Files.Clear();
+        _back.Clear();
+        _folderItems = [];
+        FileList.ItemsSource = null;
+        PathBox.Clear();
+        FileStats();
         Games.Clear();
+        GameSearch.Clear();
+        StorePanel.SetGames(_catalog.StoreGames);
+        StorePanel.RefreshLocalState(new Dictionary<string, IReadOnlyList<string>>());
         _library.Eden.Users.Clear();
         BuildQuickAccess();
         DisconnectBtn.IsEnabled = false;
@@ -608,7 +663,7 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_miiPanel?.IsWorking == true)
+        if (_busy || OtherWork || _drainingStoreQueue)
         {
             e.Handled = true;
             return;
@@ -617,7 +672,13 @@ public partial class MainWindow : Window
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
 
-        if (e.Key == Key.F5)
+        if (ctrl && e.Key == Key.F && MainTabs.SelectedIndex == TabFiles)
+        {
+            FileSearch.Focus();
+            FileSearch.SelectAll();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F5)
         {
             if (MainTabs.SelectedIndex == TabGames) ScanGames_Click(sender, e);
             else if (MainTabs.SelectedIndex == TabOptimize) OptimizerPanel.StartBackgroundScan();
@@ -737,7 +798,7 @@ public partial class MainWindow : Window
                 {
                     var dest = DownloadsFolder();
                     foreach (var item in large)
-                        _client.DownloadItem(item, dest, msg => Dispatcher.Invoke(() => FooterText.Text = msg));
+                        FileWorkspace.CopyTo(_client, item, dest, msg => Dispatcher.BeginInvoke(() => FooterText.Text = msg));
                 });
             }
         }
@@ -757,7 +818,8 @@ public partial class MainWindow : Window
     {
         var name = Prompt("New folder", "Folder name:");
         if (string.IsNullOrWhiteSpace(name)) return;
-        await RunBusy("Creating folder…", () => _client.CreateDirectory(DeckClient.Combine(_cwd, name.Trim())));
+        var parent = _cwd;
+        await RunBusy("Creating folder…", () => _client.CreateDirectory(FileWorkspace.Child(parent, name)));
         Navigate(_cwd, push: false);
     }
 
@@ -766,16 +828,16 @@ public partial class MainWindow : Window
         if (FileList.SelectedItem is not RemoteItem item) return;
         var name = Prompt("Rename", "New name:", item.Name);
         if (string.IsNullOrWhiteSpace(name) || name == item.Name) return;
-        await RunBusy("Renaming…", () => _client.Rename(item.FullPath, DeckClient.Combine(_cwd, name.Trim())));
+        await RunBusy("Renaming…", () => _client.RenameNew(item.FullPath, FileWorkspace.Child(DeckClient.Parent(item.FullPath), name)));
         Navigate(_cwd, push: false);
     }
 
     private async void Delete_Click(object sender, RoutedEventArgs e)
     {
         var items = FileList.SelectedItems.Cast<RemoteItem>().ToList();
-        if (items.Count == 0) return;
+        if (items.Count == 0 || items.Any(i => i.IsLink)) return;
         var label = items.Count == 1 ? items[0].Name : $"{items.Count} items";
-        if (MessageBox.Show($"Delete: {label}?", AppBrand.ShortName, MessageBoxButton.YesNo, MessageBoxImage.Warning)
+        if (MessageBox.Show($"Permanently delete {label} from {_cwd}? Folder contents will also be deleted.", AppBrand.ShortName, MessageBoxButton.YesNo, MessageBoxImage.Warning)
             != MessageBoxResult.Yes)
             return;
         await RunBusy("Deleting…", () =>
@@ -803,9 +865,9 @@ public partial class MainWindow : Window
         await RunBusy("Downloading…", () =>
         {
             foreach (var item in items)
-                _client.DownloadItem(item, dest, msg => Dispatcher.Invoke(() => FooterText.Text = msg));
+                FileWorkspace.CopyTo(_client, item, dest, msg => Dispatcher.BeginInvoke(() => FooterText.Text = msg));
         });
-        FooterText.Text = $"Downloaded to {dest}";
+
     }
 
     private async void ScanGames_Click(object sender, RoutedEventArgs e) => await ScanGamesLibraryAsync();
@@ -836,6 +898,11 @@ public partial class MainWindow : Window
 
     private void MainTabs_Changed(object sender, SelectionChangedEventArgs e)
     {
+        if (!ReferenceEquals(e.Source, MainTabs) || QuickPane == null) return;
+        var files = MainTabs.SelectedIndex == TabFiles;
+        QuickPane.Visibility = QuickSplit.Visibility = files ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(files ? 228 : 0);
+        WorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(files ? 6 : 0);
         if (MainTabs.SelectedIndex == TabMiis)
         {
             var panel = EnsureMiiPanel();
@@ -860,6 +927,7 @@ public partial class MainWindow : Window
         var entry = ManualShortcutStore.ToLibraryEntry(win.Result);
         if (!Games.Any(g => string.Equals(g.RomPath, entry.RomPath, StringComparison.OrdinalIgnoreCase)))
             Games.Add(entry);
+        StorePanel.SetGames(_catalog.StoreGames, Games.Select(x => x.Identity));
         OptimizerPanel.UpsertManual(game);
         FooterText.Text = entry.DisplayName + " added. It stays until you remove it.";
     }
@@ -873,6 +941,7 @@ public partial class MainWindow : Window
             OptimizerPanel.RemoveManual(game.ManualId);
         }
         Games.Remove(game);
+        StorePanel.SetGames(_catalog.StoreGames, Games.Select(x => x.Identity));
         FooterText.Text = game.DisplayName + " removed.";
     }
 
@@ -973,1042 +1042,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void InstallMod_Click(object sender, RoutedEventArgs e)
-    {
-        if (GameList.SelectedItem is not GameEntry game || string.IsNullOrEmpty(game.TitleId))
-        {
-            MessageBox.Show("Select a Switch game with a Title ID.");
-            return;
-        }
-        var dlg = new OpenFileDialog { Multiselect = true, Title = "Choose mod files or a folder zip" };
-        if (dlg.ShowDialog() != true) return;
-        var dest = game.ModPath ?? DeckClient.Combine(_catalog.EdenMods, game.TitleId);
-        var remotes = new List<string>();
-        await RunBusy("Installing mod…", () =>
-        {
-            _client.EnsureDirectory(dest);
-            foreach (var file in dlg.FileNames)
-            {
-                var jobs = SwitchModLayout.Prepare(file, game.TitleId, Path.GetFileNameWithoutExtension(file));
-                foreach (var job in jobs)
-                {
-                    var remote = DeckClient.Combine(dest, job.FolderName);
-                    _client.EnsureDirectory(remote);
-                    _client.UploadContents(job.LocalFolder, remote, (pct, msg) =>
-                        Dispatcher.Invoke(() => FooterText.Text = $"{msg} ({pct:0}%)"));
-                    remotes.Add(remote);
-                }
-            }
-        });
-        FooterText.Text = remotes.Count == 1
-            ? "Mod placed in " + remotes[0]
-            : $"{remotes.Count} mods geplaatst in {dest}";
-        await ScanGamesLibraryAsync(overlay: false);
-    }
+    private async void InstallMod_Click(object sender, RoutedEventArgs e) =>
+        await InstallModAsync(GameList.SelectedItem as GameEntry);
 
-    private async void TranslateDutch_Click(object sender, RoutedEventArgs e)
-    {
-        if (GameList.SelectedItem is not GameEntry game || string.IsNullOrWhiteSpace(game.RomPath))
-        {
-            MessageBox.Show(this,
-                "Select an N64, NES or SNES game in the Games tab. SESAME only patches a copy of your own legal dump.",
-                "Language patch");
-            return;
-        }
+    private async void TranslateDutch_Click(object sender, RoutedEventArgs e) =>
+        await TranslateDutchAsync(GameList.SelectedItem as GameEntry);
 
-        if (!LanguagePatcher.Supports(game))
-        {
-            MessageBox.Show(this,
-                "The Dutch text patch works for N64, NES and SNES ROMs. Select a game with a ROM file.",
-                "Language patch");
-            return;
-        }
-
-        var ok = MessageBox.Show(this,
-            "A copy of " + game.FileName + " is fetched. The original file stays." +
-            Environment.NewLine + Environment.NewLine +
-            "In-game texts are then extracted and automatically translated to Dutch. " +
-            "You can still review the translation before the new ROM is put on the Deck." +
-            Environment.NewLine + Environment.NewLine +
-            "Banjo-Kazooie uses the Rare dialogue table. Donkey Kong 64 uses its own text files. " +
-            "Mario 64 uses the dialogue block with its own font. " +
-            "Other dumps only via real English sentences. NES/SNES the same, if the text is ASCII in the ROM." +
-            Environment.NewLine + Environment.NewLine +
-            "SESAME does not ship ROMs; you use your own dump.",
-            "To Dutch", MessageBoxButton.YesNo, MessageBoxImage.Information);
-        if (ok != MessageBoxResult.Yes) return;
-
-        var temp = Path.Combine(Path.GetTempPath(), AppBrand.ShortName, "lang", Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(temp);
-        var local = Path.Combine(temp, Path.GetFileName(game.RomPath));
-        try
-        {
-            await RunBusy("Fetching ROM…", () =>
-                _client.DownloadFile(game.RomPath, local, msg => Dispatcher.Invoke(() => FooterText.Text = msg)));
-
-            byte[] rom;
-            try { rom = LanguagePatcher.LoadRom(local, game.InnerFileName ?? game.DisplayName); }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, ex.Message, "Language patch");
-                return;
-            }
-
-            var win = new LanguagePatchWindow(rom, game.DisplayName) { Owner = this };
-            if (win.ShowDialog() != true || string.IsNullOrWhiteSpace(win.OutputPath))
-                return;
-
-            await RunBusy("Placing Dutch ROM on the Deck…", () =>
-            {
-                var folder = DeckClient.Parent(game.RomPath);
-                var name = Path.GetFileName(win.OutputPath);
-                var remote = DeckClient.Combine(folder, name);
-                if (_client.Exists(remote) || string.Equals(remote, game.RomPath, StringComparison.OrdinalIgnoreCase))
-                {
-                    name = Path.GetFileNameWithoutExtension(name) + " " + DateTime.Now.ToString("HHmmss") +
-                           Path.GetExtension(name);
-                    remote = DeckClient.Combine(folder, name);
-                }
-                _client.EnsureDirectory(folder);
-                _client.UploadFile(win.OutputPath, folder, msg => Dispatcher.Invoke(() => FooterText.Text = msg), name);
-                RomHackLog.Remember(remote, game.DisplayName + " (NL)", game.FileName, "translation");
-                Dispatcher.Invoke(() => FooterText.Text = "Dutch ROM ready: " + name);
-            });
-            await ScanGamesLibraryAsync(overlay: false);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Language patch");
-        }
-    }
-
-    private async void ApplyRomHack_Click(object sender, RoutedEventArgs e)
-    {
-        if (GameList.SelectedItem is not GameEntry game || string.IsNullOrWhiteSpace(game.RomPath))
-        {
-            MessageBox.Show(this,
-                "Select a game with a ROM file. SESAME only patches a copy of your own legal dump.",
-                "ROM-hack");
-            return;
-        }
-
-        var ok = MessageBox.Show(this,
-            PackStore.LegalHackNl + Environment.NewLine + Environment.NewLine +
-            "Then pick the patch (.bps / .ips / .ups or a zip). A copy of " +
-            game.FileName + " is made; the original file stays.",
-            "Apply ROM hack", MessageBoxButton.YesNo, MessageBoxImage.Information);
-        if (ok != MessageBoxResult.Yes) return;
-
-        var dlg = new OpenFileDialog
-        {
-            Title = "Choose ROM-hack patch (no ROM)",
-            Filter = "Patches|*.bps;*.ips;*.ups;*.zip|All files|*.*"
-        };
-        if (dlg.ShowDialog() != true) return;
-
-        try
-        {
-            await RunBusy("Applying ROM hack…", () =>
-            {
-                var installer = new RomHackInstaller();
-                var remote = installer.InstallFromGame(game, dlg.FileName, _client,
-                    msg => Dispatcher.Invoke(() => FooterText.Text = msg));
-                Dispatcher.Invoke(() => FooterText.Text = "ROM hack placed as " + Path.GetFileName(remote));
-            });
-            await ScanGamesLibraryAsync(overlay: false);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "ROM-hack");
-        }
-    }
-
-    private void EnqueueStoreInstall(PackHit hit)
-    {
-        if (hit.IsBusy || hit.IsQueued) return;
-        if (!_client.IsConnected)
-        {
-            MessageBox.Show(this, "Connect to the Steam Deck first.", "Store");
-            return;
-        }
-
-        _storeQueue.Add(hit);
-        RefreshStoreQueue();
-        FooterText.Text = _storeQueue.Count == 1
-            ? "Queued: " + hit.Title
-            : "Queued: " + _storeQueue.Count + " mods";
-        _ = DrainStoreQueueAsync();
-    }
-
-    private void RefreshStoreQueue()
-    {
-        for (var i = 0; i < _storeQueue.Count; i++)
-            _storeQueue[i].SetQueued(i + 1);
-    }
-
-    private async Task DrainStoreQueueAsync()
-    {
-        if (_drainingStoreQueue) return;
-        _drainingStoreQueue = true;
-        try
-        {
-            while (_storeQueue.Count > 0)
-            {
-                while (_busy)
-                    await Task.Delay(200);
-                var hit = _storeQueue[0];
-                _storeQueue.RemoveAt(0);
-                RefreshStoreQueue();
-                await InstallPackAsync(hit, scanAfter: _storeQueue.Count == 0);
-            }
-        }
-        finally
-        {
-            _drainingStoreQueue = false;
-        }
-    }
-
-    private async Task InstallPackAsync(PackHit hit, bool scanAfter = true)
-    {
-        if (!_client.IsConnected)
-        {
-            MessageBox.Show(this, "Connect to the Steam Deck first.", "Store");
-            return;
-        }
-
-        var storeGame = StorePanel.SelectedStoreGame;
-        var system = ResolveSystem(storeGame, hit);
-        if (string.IsNullOrWhiteSpace(hit.Platform))
-            hit.Platform = system;
-        if (string.IsNullOrWhiteSpace(hit.OriginalGame))
-            hit.OriginalGame = hit.GameName;
-
-        if (hit.IsRomHack)
-        {
-            await InstallRomHackAsync(hit);
-            return;
-        }
-
-        if (PackStore.IsCartRomSystem(system) && hit.Section is not ("Saves" or "Texture packs"))
-        {
-            await InstallCartPackAsync(hit, storeGame, system, scanAfter);
-            return;
-        }
-
-        PackRoutePlan route;
-        string dest;
-        try
-        {
-            route = PlanPackRoute(hit);
-            if (route.State == PackActivationState.Unsupported)
-                throw new InvalidOperationException(route.Message);
-            dest = route.Destination;
-        }
-        catch (Exception ex)
-        {
-            hit.SetFailed(ex.Message);
-            MessageBox.Show(this, ex.Message, "Store");
-            return;
-        }
-
-        var titleId = ResolveTitleId(storeGame, hit);
-        var localDir = StorePanel.Mods.CacheDir(hit);
-        var existing = StorePanel.Mods.Find(hit)?.LocalFile;
-
-        try
-        {
-            await RunBusy("Downloading pack…", () =>
-            {
-                void Report(double pct, string msg, bool unknown = false) =>
-                    Dispatcher.Invoke(() =>
-                    {
-                        hit.SetWork(msg, pct, unknown);
-                        FooterText.Text = msg;
-                    });
-
-                try
-                {
-                    string file;
-                    if (!string.IsNullOrWhiteSpace(existing) && File.Exists(existing) &&
-                        new FileInfo(existing).Length > 0)
-                    {
-                        file = existing;
-                        Report(12, "Using local file…");
-                    }
-                    else
-                    {
-                        file = _store.DownloadAsync(hit, localDir, default, (pct, msg, unk) =>
-                            Report(Math.Min(70, pct * 0.7), msg, unk)).GetAwaiter().GetResult();
-                        Dispatcher.Invoke(() =>
-                        {
-                            StorePanel.Mods.RecordDownload(hit, file, storeGame, titleId);
-                            hit.SetDownloaded(file);
-                        });
-                    }
-
-                    Report(72, "Preparing…", true);
-                    var install = PlanInstall(hit, file, route, system, titleId);
-                    var jobs = install.Jobs;
-                    if (jobs.Count == 0)
-                        throw new InvalidOperationException("No files to install.");
-
-                    var receipt = UploadPackJobs(hit, install, system,
-                        (pct, msg) => Report(72 + pct * 0.28, msg));
-                    var folder = jobs.Count == 1 ? jobs[0].FolderName : null;
-                    Dispatcher.Invoke(() =>
-                    {
-                        StorePanel.Mods.RecordInstall(hit, receipt.RemotePath, storeGame, titleId, file, folder,
-                            install.Route.State, receipt.OwnershipKind, receipt.OwnedFiles);
-                        if (install.Route.State == PackActivationState.Staged)
-                            hit.SetStaged(receipt.RemotePath, "Staged (not active): " + install.Route.Message, file);
-                        else hit.SetInstalled(receipt.RemotePath, file);
-                        hit.TargetPath = receipt.RemotePath;
-                    });
-                }
-                catch (Exception ex)
-                {
-                    Dispatcher.Invoke(() => hit.SetFailed(ex.Message));
-                    throw;
-                }
-            });
-            FooterText.Text = hit.IsInstalled
-                ? $"{hit.Kind} installed in {hit.RemotePath ?? dest}"
-                : $"{hit.Kind} staged (not active) in {hit.RemotePath ?? dest}";
-            if (scanAfter)
-                await ScanGamesLibraryAsync(overlay: false);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Store");
-        }
-    }
-
-    private async Task InstallCartPackAsync(PackHit hit, StoreGame storeGame, string system, bool scanAfter)
-    {
-        var localDir = StorePanel.Mods.CacheDir(hit);
-        var existing = StorePanel.Mods.Find(hit)?.LocalFile;
-        try
-        {
-            var file = "";
-            await RunBusy("Downloading pack…", () =>
-            {
-                void Report(double pct, string msg, bool unknown = false) =>
-                    Dispatcher.Invoke(() =>
-                    {
-                        hit.SetWork(msg, pct, unknown);
-                        FooterText.Text = msg;
-                    });
-
-                if (!string.IsNullOrWhiteSpace(existing) && File.Exists(existing) &&
-                    new FileInfo(existing).Length > 0)
-                {
-                    file = existing;
-                    Report(20, "Using local file…");
-                    return;
-                }
-
-                file = _store.DownloadAsync(hit, localDir, default, (pct, msg, unk) =>
-                    Report(Math.Min(70, pct * 0.7), msg, unk)).GetAwaiter().GetResult();
-                Dispatcher.Invoke(() =>
-                {
-                    StorePanel.Mods.RecordDownload(hit, file, storeGame, null);
-                    hit.SetDownloaded(file);
-                });
-            });
-            if (string.IsNullOrEmpty(file) || !File.Exists(file))
-                throw new InvalidOperationException("Download failed.");
-
-            if (PackStore.FindPatchFile(file) is not null)
-            {
-                if (!hit.IsRomHack)
-                {
-                    var ok = MessageBox.Show(this,
-                        PackStore.LegalHackNl + Environment.NewLine + Environment.NewLine +
-                        "This is a ROM patch (.bps/.ips/.ups). The original stays; a copy is made with the patch applied.",
-                        "ROM-hack", MessageBoxButton.YesNo, MessageBoxImage.Information);
-                    if (ok != MessageBoxResult.Yes)
-                    {
-                        hit.ClearWork();
-                        return;
-                    }
-                    hit.Kind = "ROM-hack";
-                    var roms = _catalog.RomFolderFor(system);
-                    if (!string.IsNullOrEmpty(roms))
-                        hit.TargetPath = roms;
-                }
-                await InstallRomHackAsync(hit, file);
-                return;
-            }
-
-            PackRoutePlan route;
-            string dest;
-            try
-            {
-                route = PlanPackRoute(hit);
-                if (route.State == PackActivationState.Unsupported)
-                    throw new InvalidOperationException(route.Message);
-                dest = route.Destination;
-            }
-            catch (Exception ex)
-            {
-                hit.SetFailed(ex.Message);
-                MessageBox.Show(this, ex.Message, "Store");
-                return;
-            }
-
-            await RunBusy("Mod plaatsen…", () =>
-            {
-                void Report(double pct, string msg, bool unknown = false) =>
-                    Dispatcher.Invoke(() =>
-                    {
-                        hit.SetWork(msg, pct, unknown);
-                        FooterText.Text = msg;
-                    });
-
-                Report(72, "Preparing…", true);
-                var install = PlanInstall(hit, file, route, system, null);
-                var jobs = install.Jobs;
-                if (jobs.Count == 0)
-                    throw new InvalidOperationException("No files to install.");
-                var receipt = UploadPackJobs(hit, install, system,
-                    (pct, msg) => Report(72 + pct * 0.28, msg));
-                Dispatcher.Invoke(() =>
-                {
-                    StorePanel.Mods.RecordInstall(hit, receipt.RemotePath, storeGame, null, file, null,
-                        install.Route.State, receipt.OwnershipKind, receipt.OwnedFiles);
-                    if (install.Route.State == PackActivationState.Staged)
-                        hit.SetStaged(receipt.RemotePath, "Staged (not active): " + install.Route.Message, file);
-                    else hit.SetInstalled(receipt.RemotePath, file);
-                    hit.TargetPath = receipt.RemotePath;
-                });
-            });
-            FooterText.Text = hit.IsInstalled
-                ? $"{hit.Kind} installed in {hit.RemotePath ?? dest}"
-                : $"{hit.Kind} staged (not active) in {hit.RemotePath ?? dest}";
-            if (scanAfter)
-                await ScanGamesLibraryAsync(overlay: false);
-        }
-        catch (Exception ex)
-        {
-            hit.SetFailed(ex.Message);
-            MessageBox.Show(this, ex.Message, "Store");
-        }
-    }
-
-    private async Task TogglePackAsync(PackHit hit, bool enabled)
-    {
-        if (!_client.IsConnected)
-        {
-            MessageBox.Show(this, "Connect to the Steam Deck first.", "Store");
-            return;
-        }
-        if (hit.IsBusy || hit.IsQueued)
-        {
-            MessageBox.Show(this, "This mod is queued or currently installing.", "Store");
-            return;
-        }
-
-        var record = StorePanel.Mods.Find(hit);
-        var ownership = ModLibrary.EffectiveOwnership(record);
-        if (ownership != PackOwnershipKind.IsolatedDirectory)
-        {
-            MessageBox.Show(this,
-                "This pack cannot be toggled safely because it installs files in a shared emulator folder.",
-                "Store");
-            return;
-        }
-
-        try
-        {
-            EnsureIsolatedOwnershipExclusive(record!, NormalizeRemote(hit.RemotePath ?? record!.RemotePath ?? ""));
-            string? next = null;
-            await RunBusy(enabled ? "Mod inschakelen…" : "Mod uitschakelen…", () =>
-            {
-                var current = ResolveInstalledModPath(hit)
-                              ?? throw new InvalidOperationException("No installed folder found.");
-                var leaf = Path.GetFileName(current.TrimEnd('/'));
-                var newName = enabled
-                    ? SwitchModFolders.EnabledName(leaf)
-                    : SwitchModFolders.DisabledName(leaf);
-                next = SwitchModFolders.Sibling(current, newName);
-                if (!string.Equals(current, next, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (_client.Exists(next))
-                        throw new InvalidOperationException("Target folder already exists: " + newName);
-                    _client.Rename(current, next);
-                }
-            });
-            if (string.IsNullOrWhiteSpace(next)) return;
-            StorePanel.Mods.RecordToggle(hit, next, enabled);
-            hit.SetEnabled(enabled);
-            hit.SetInstalled(next, hit.LocalFile);
-            FooterText.Text = enabled
-                ? hit.Title + " ingeschakeld"
-                : hit.Title + " uitgeschakeld (disabled)";
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Store");
-        }
-    }
-
-    private async Task DeletePackAsync(PackHit hit)
-    {
-        if (hit.IsBusy)
-        {
-            MessageBox.Show(this, "Wait until the install finishes before deleting this mod.", "Store");
-            return;
-        }
-
-        if (hit.IsQueued)
-        {
-            _storeQueue.Remove(hit);
-            hit.ClearWork();
-            RefreshStoreQueue();
-        }
-
-        var record = StorePanel.Mods.Find(hit);
-        var remote = hit.IsInstalled || record?.HasInstall == true;
-        var ownership = ModLibrary.EffectiveOwnership(record);
-        if (remote && ownership == PackOwnershipKind.Unknown)
-        {
-            MessageBox.Show(this,
-                "SESAME cannot prove which remote files belong only to this pack. Nothing was deleted. " +
-                "Remove it manually after checking the emulator folder.", "Delete mod");
-            return;
-        }
-        var question = remote
-            ? $"Delete '{hit.Title}' from the Deck and from the library?"
-            : $"Delete the local download of '{hit.Title}'?";
-        if (MessageBox.Show(this, question, "Delete mod",
-                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
-            return;
-
-        try
-        {
-            if (remote)
-            {
-                if (!_client.IsConnected)
-                {
-                    MessageBox.Show(this, "Connect to the Steam Deck first to delete the installed folder.",
-                        "Store");
-                    return;
-                }
-
-                await RunBusy("Deleting mod…", () =>
-                {
-                    if (ownership == PackOwnershipKind.IsolatedDirectory)
-                    {
-                        DeleteIsolatedDirectory(record ??
-                            throw new InvalidOperationException("The pack ownership record is missing."), hit);
-                        return;
-                    }
-
-                    DeleteExactlyOwnedFiles(record ??
-                        throw new InvalidOperationException("The pack ownership record is missing."));
-                });
-            }
-
-            StorePanel.Mods.DeleteLocalFiles(hit);
-            StorePanel.Mods.Remove(hit);
-            hit.ClearLocal();
-            FooterText.Text = hit.Title + " verwijderd";
-            if (remote)
-                await ScanGamesLibraryAsync(overlay: false);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Store");
-        }
-    }
-
-    private string? ResolveInstalledModPath(PackHit hit)
-    {
-        var path = hit.RemotePath;
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        var leaf = Path.GetFileName(path.TrimEnd('/').Replace('\\', '/'));
-        if (!LooksLikeProgramId(leaf))
-            return _client.Exists(path) ? path : null;
-
-        var rec = StorePanel.Mods.Find(hit);
-        var folder = !string.IsNullOrWhiteSpace(rec?.ModFolderName)
-            ? rec!.ModFolderName
-            : SwitchModLayout.FolderName(hit.Title);
-        var enabled = DeckClient.Combine(path, SwitchModFolders.EnabledName(folder));
-        var disabled = DeckClient.Combine(path, SwitchModFolders.DisabledName(folder));
-        if (_client.Exists(enabled)) return enabled;
-        if (_client.Exists(disabled)) return disabled;
-        return null;
-    }
-
-    private static bool LooksLikeProgramId(string name) =>
-        name.Length == 16 && name.StartsWith("01", StringComparison.OrdinalIgnoreCase);
-
-    private readonly record struct PackInstallJob(string LocalPath, string RemoteDir, bool IsDirectory, string? FolderName);
-    private sealed record PackInstallPlan(PackRoutePlan Route, List<PackInstallJob> Jobs);
-    private sealed record PackUploadReceipt(string RemotePath, PackOwnershipKind OwnershipKind,
-        IReadOnlyList<string> OwnedFiles);
-
-    private PackInstallPlan PlanInstall(PackHit hit, string file, PackRoutePlan route, string system, string? titleId)
-    {
-        if (SwitchModLayout.IsSwitch(system) && hit.Section != "Saves")
-        {
-            if (string.IsNullOrWhiteSpace(titleId))
-                throw new InvalidOperationException(
-                    "Switch mods must live in load/<Title ID>/<modname>. Pick a Switch game with a Title ID.");
-            var jobs = SwitchModLayout.Prepare(file, titleId, hit.Title)
-                .Select(job => new PackInstallJob(
-                    job.LocalFolder,
-                    DeckClient.Combine(route.Destination, job.FolderName),
-                    true,
-                    job.FolderName))
-                .ToList();
-            return new PackInstallPlan(route, jobs);
-        }
-
-        var prepared = PackStore.PrepareUploadFolder(file, unwrapSingleRoot: hit.Section == "Saves");
-        if (DiscPackRouting.IsDiscSystem(system))
-            route = DiscPackRouting.ValidatePreparedLayout(route, prepared, hit.Title);
-        prepared = route.PreparedPayload ?? prepared;
-        var destRoot = route.Destination;
-        if (Directory.Exists(prepared))
-            return new PackInstallPlan(route, [new PackInstallJob(prepared, destRoot, true, null)]);
-        return new PackInstallPlan(route, [new PackInstallJob(prepared, destRoot, false, null)]);
-    }
-
-    private void DeleteIsolatedDirectory(ModRecord record, PackHit hit)
-    {
-        var path = NormalizeRemote(ResolveInstalledModPath(hit) ?? "");
-        if (path.Length == 0 || path == "/")
-            throw new InvalidOperationException("The isolated pack directory is unsafe; nothing was deleted.");
-        EnsureIsolatedOwnershipExclusive(record, path);
-        _client.DeletePath(path);
-    }
-
-    private void EnsureIsolatedOwnershipExclusive(ModRecord record, string path)
-    {
-        if (path.Length == 0 || path == "/")
-            throw new InvalidOperationException("The isolated pack directory is unsafe.");
-        foreach (var other in StorePanel.Mods.Items.Where(other => !ReferenceEquals(other, record)))
-        {
-            var ownership = ModLibrary.EffectiveOwnership(other);
-            if (ownership == PackOwnershipKind.IsolatedDirectory && !string.IsNullOrWhiteSpace(other.RemotePath))
-            {
-                var otherRoot = NormalizeRemote(other.RemotePath!);
-                if (IsSameOrNested(path, otherRoot) || IsSameOrNested(otherRoot, path))
-                    throw new InvalidOperationException("Another pack overlaps this directory; nothing was deleted.");
-            }
-            if (ownership == PackOwnershipKind.ExactFiles &&
-                (other.OwnedRemoteFiles ?? []).Select(NormalizeRemote).Any(file => IsSameOrNested(file, path)))
-                throw new InvalidOperationException("Another pack owns files in this directory; nothing was deleted.");
-        }
-    }
-
-    private void DeleteExactlyOwnedFiles(ModRecord record)
-    {
-        var files = (record.OwnedRemoteFiles ?? []).Select(NormalizeRemote)
-            .Where(path => path.Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        if (files.Count == 0)
-            throw new InvalidOperationException("No exact remote file manifest is available; nothing was deleted.");
-        var root = NormalizeRemote(record.RemotePath ?? "");
-        if (root.Length == 0 || root == "/")
-            throw new InvalidOperationException("The recorded ownership root is unsafe; nothing was deleted.");
-        if (files.Any(path => path == "/" || !path.StartsWith('/') ||
-                              (!path.Equals(root, StringComparison.Ordinal) && !IsSameOrNested(path, root))))
-            throw new InvalidOperationException("The remote file manifest escapes its ownership root; nothing was deleted.");
-
-        var shared = StorePanel.Mods.Items.Where(other => !ReferenceEquals(other, record))
-            .Where(other => ModLibrary.EffectiveOwnership(other) == PackOwnershipKind.ExactFiles)
-            .SelectMany(other => other.OwnedRemoteFiles ?? [])
-            .Select(NormalizeRemote).ToHashSet(StringComparer.Ordinal);
-        if (files.Any(shared.Contains))
-            throw new InvalidOperationException("Another pack also claims one of these files; nothing was deleted.");
-
-        foreach (var path in files.OrderByDescending(path => path.Length))
-            _client.DeletePath(path, directory: false);
-    }
-
-    private PackUploadReceipt UploadPackJobs(PackHit hit, PackInstallPlan install, string system,
-        Action<double, string> progress)
-    {
-        foreach (var job in install.Jobs)
-            ValidateRemoteInstallRoot(job.RemoteDir);
-        var isolated = install.Jobs.Count == 1 &&
-                       (SwitchModLayout.IsSwitch(system) || install.Route.State == PackActivationState.Staged ||
-                        (StoreGame.FoldSystem(system) is "wii" or "gc" &&
-                         install.Route.State == PackActivationState.Active &&
-                         install.Route.Capability == DiscPackCapability.Mod));
-        if (isolated)
-        {
-            var job = install.Jobs[0];
-            PrepareIsolatedDestination(hit, job.RemoteDir);
-            _client.EnsureDirectory(job.RemoteDir);
-            if (job.IsDirectory)
-                _client.UploadContents(job.LocalPath, job.RemoteDir, progress);
-            else
-                _client.UploadFile(job.LocalPath, job.RemoteDir, msg => progress(90, msg));
-            return new PackUploadReceipt(job.RemoteDir, PackOwnershipKind.IsolatedDirectory, []);
-        }
-
-        var uploads = PackOwnershipPlanner.Build(install.Jobs
-            .Select(job => new PackPayloadSource(job.LocalPath, job.RemoteDir, job.IsDirectory)).ToList());
-        if (uploads.Count == 0)
-            throw new InvalidOperationException("The pack contains no files to install.");
-
-        var current = StorePanel.Mods.Find(hit);
-        var currentOwned = ModLibrary.EffectiveOwnership(current) == PackOwnershipKind.ExactFiles
-            ? (current!.OwnedRemoteFiles ?? []).Select(NormalizeRemote).ToHashSet(StringComparer.Ordinal)
-            : new HashSet<string>(StringComparer.Ordinal);
-        var otherOwned = StorePanel.Mods.Items
-            .Where(record => !ReferenceEquals(record, current) &&
-                             ModLibrary.EffectiveOwnership(record) == PackOwnershipKind.ExactFiles)
-            .SelectMany(record => record.OwnedRemoteFiles ?? [])
-            .Select(NormalizeRemote)
-            .ToHashSet(StringComparer.Ordinal);
-        var otherIsolatedRoots = StorePanel.Mods.Items
-            .Where(record => !ReferenceEquals(record, current) &&
-                             ModLibrary.EffectiveOwnership(record) == PackOwnershipKind.IsolatedDirectory &&
-                             !string.IsNullOrWhiteSpace(record.RemotePath))
-            .Select(record => NormalizeRemote(record.RemotePath!))
-            .ToList();
-        var newlyCreated = new List<string>();
-        try
-        {
-            for (var i = 0; i < uploads.Count; i++)
-            {
-                var upload = uploads[i];
-                if (otherOwned.Contains(upload.RemotePath))
-                    throw new IOException("Another SESAME pack owns this target file: " + upload.RemotePath);
-                if (otherIsolatedRoots.Any(root => IsSameOrNested(upload.RemotePath, root)))
-                    throw new IOException("Another SESAME pack owns the target directory: " + upload.RemotePath);
-                _client.EnsureDirectory(upload.RemoteDir);
-                progress(i * 100.0 / uploads.Count, "Installing " + upload.RemoteName);
-                if (currentOwned.Contains(upload.RemotePath))
-                    _client.UploadFile(upload.LocalPath, upload.RemoteDir, null, upload.RemoteName);
-                else
-                {
-                    _client.UploadFileNew(upload.LocalPath, upload.RemoteDir, null, upload.RemoteName);
-                    newlyCreated.Add(upload.RemotePath);
-                }
-            }
-        }
-        catch
-        {
-            foreach (var path in newlyCreated.AsEnumerable().Reverse())
-            {
-                try { _client.DeletePath(path, directory: false); } catch { /* best-effort rollback */ }
-            }
-            throw;
-        }
-
-        currentOwned.UnionWith(uploads.Select(upload => upload.RemotePath));
-        progress(100, "Installed");
-        return new PackUploadReceipt(install.Route.Destination, PackOwnershipKind.ExactFiles,
-            currentOwned.OrderBy(path => path, StringComparer.Ordinal).ToList());
-    }
-
-    private void PrepareIsolatedDestination(PackHit hit, string destination)
-    {
-        var normalized = NormalizeRemote(destination);
-        var current = StorePanel.Mods.Find(hit);
-        var ownsCurrent = current is not null &&
-                          ModLibrary.EffectiveOwnership(current) == PackOwnershipKind.IsolatedDirectory &&
-                          NormalizeRemote(current.RemotePath ?? "") == normalized;
-        foreach (var record in StorePanel.Mods.Items.Where(record => !ReferenceEquals(record, current)))
-        {
-            var ownership = ModLibrary.EffectiveOwnership(record);
-            if (ownership == PackOwnershipKind.IsolatedDirectory && !string.IsNullOrWhiteSpace(record.RemotePath))
-            {
-                var other = NormalizeRemote(record.RemotePath);
-                if (IsSameOrNested(normalized, other) || IsSameOrNested(other, normalized))
-                    throw new IOException("Another SESAME pack owns this destination: " + destination);
-            }
-            if (ownership == PackOwnershipKind.ExactFiles &&
-                (record.OwnedRemoteFiles ?? []).Select(NormalizeRemote)
-                .Any(path => IsSameOrNested(path, normalized)))
-                throw new IOException("Another SESAME pack owns files inside this destination: " + destination);
-        }
-
-        if (!_client.Exists(destination)) return;
-        if (!ownsCurrent)
-            throw new IOException("The destination already exists and ownership cannot be proven: " + destination);
-        _client.DeletePath(destination);
-    }
-
-    private static bool IsSameOrNested(string candidate, string root) =>
-        candidate.Equals(root, StringComparison.Ordinal) ||
-        candidate.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal);
-
-    private static void ValidateRemoteInstallRoot(string path)
-    {
-        var normalized = NormalizeRemote(path);
-        if (normalized.Length == 0 || normalized == "/" || !normalized.StartsWith('/') ||
-            normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(part => part == ".."))
-            throw new InvalidOperationException("The configured emulator destination is not a safe absolute path: " + path);
-    }
-
-    private static string NormalizeRemote(string path) =>
-        (path ?? "").Trim().Replace('\\', '/').TrimEnd('/');
-
-    private string? PreviewPackPath(PackHit hit)
-    {
-        try
-        {
-            var route = PlanPackRoute(hit);
-            if (route.State == PackActivationState.Unsupported) return null;
-            var dest = route.Destination;
-            var storeGame = StorePanel.SelectedStoreGame;
-            var system = ResolveSystem(storeGame, hit);
-            if (string.IsNullOrEmpty(system))
-                system = MatchLibraryGame(storeGame, hit)?.System ?? "";
-            if (hit.IsRomHack)
-                return dest;
-            if (SwitchModLayout.IsSwitch(system) && hit.Section != "Saves")
-                return DeckClient.Combine(dest, SwitchModLayout.FolderName(hit.Title));
-            return dest;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private async Task InstallRomHackAsync(PackHit hit, string? existingPatch = null)
-    {
-        var temp = Path.Combine(Path.GetTempPath(), AppBrand.ShortName, "romhack", Guid.NewGuid().ToString("N")[..8]);
-        try
-        {
-            if (string.IsNullOrWhiteSpace(hit.Platform))
-                hit.Platform = ResolveSystem(StorePanel.SelectedStoreGame, hit);
-            if (string.IsNullOrWhiteSpace(hit.OriginalGame))
-                hit.OriginalGame = hit.GameName;
-            if (string.IsNullOrWhiteSpace(hit.RequiredRomName))
-                hit.RequiredRomName = hit.OriginalGame;
-            hit.Kind = "ROM-hack";
-            var roms = _catalog.RomFolderFor(hit.Platform);
-            if (!string.IsNullOrEmpty(roms))
-                hit.TargetPath = roms;
-
-            string? patch = existingPatch;
-            if (!string.IsNullOrWhiteSpace(patch) && File.Exists(patch))
-            {
-                // al gedownload
-            }
-            else
-            try
-            {
-                await RunBusy("Patch downloaden…", () =>
-                {
-                    patch = _store.DownloadAsync(hit, temp, default, (pct, msg, unk) =>
-                        Dispatcher.Invoke(() =>
-                        {
-                            hit.SetWork(msg, pct, unk);
-                            FooterText.Text = msg;
-                        })).GetAwaiter().GetResult();
-                });
-            }
-            catch (Exception ex)
-            {
-                var pick = MessageBox.Show(this,
-                    ex.Message + Environment.NewLine + Environment.NewLine +
-                    "Do you want to pick a downloaded patch yourself (.bps/.ips/.ups or zip)?",
-                    "ROM-hack", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (pick != MessageBoxResult.Yes) return;
-                var dlg = new OpenFileDialog
-                {
-                    Title = "Choose patch (no ROM)",
-                    Filter = "Patches|*.bps;*.ips;*.ups;*.zip|All files|*.*"
-                };
-                if (dlg.ShowDialog() != true) return;
-                patch = dlg.FileName;
-            }
-
-            if (string.IsNullOrEmpty(patch)) return;
-            var storeGame = StorePanel.SelectedStoreGame;
-            var lib = MatchLibraryGame(storeGame, hit);
-            await RunBusy("Installing ROM hack…", () =>
-            {
-                var installer = new RomHackInstaller();
-                var remote = lib is not null && !string.IsNullOrWhiteSpace(lib.RomPath)
-                    ? installer.InstallFromGame(lib, patch, _client,
-                        msg => Dispatcher.Invoke(() =>
-                        {
-                            hit.SetWork(msg, 90, true);
-                            FooterText.Text = msg;
-                        }))
-                    : installer.Install(hit, patch, _client, _catalog,
-                        msg => Dispatcher.Invoke(() =>
-                        {
-                            hit.SetWork(msg, 90, true);
-                            FooterText.Text = msg;
-                        }));
-                Dispatcher.Invoke(() =>
-                {
-                    StorePanel.Mods.RecordInstall(hit, remote, storeGame, null, patch, null,
-                        PackActivationState.Active, PackOwnershipKind.ExactFiles, [remote]);
-                    hit.SetInstalled(remote, patch);
-                    hit.TargetPath = remote;
-                    FooterText.Text = "ROM hack placed as " + Path.GetFileName(remote);
-                });
-            });
-            await ScanGamesLibraryAsync(overlay: false);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "ROM-hack");
-        }
-    }
-
-    private PackRoutePlan PlanPackRoute(PackHit hit)
-    {
-        var storeGame = StorePanel.SelectedStoreGame;
-        var game = MatchLibraryGame(storeGame, hit);
-        var system = ResolveSystem(storeGame, hit);
-        if (!hit.IsRomHack && DiscPackRouting.IsDiscSystem(system))
-        {
-            var gameId = DiscPackRouting.ResolveGameId(system, game, storeGame, hit, _catalog);
-            hit.GameId = gameId;
-            return DiscPackRouting.Plan(hit, system, gameId);
-        }
-        return new PackRoutePlan(StoreGame.FoldSystem(system), LegacyPackDestination(hit),
-            PackActivationState.Active, "Pack will be installed in an active emulator path.");
-    }
-
-    private string LegacyPackDestination(PackHit hit)
-    {
-        var storeGame = StorePanel.SelectedStoreGame;
-        var game = MatchLibraryGame(storeGame, hit);
-        var system = ResolveSystem(storeGame, hit);
-        var titleId = ResolveTitleId(storeGame, hit);
-        var name = !string.IsNullOrWhiteSpace(hit.GameName) ? hit.GameName
-            : !string.IsNullOrWhiteSpace(storeGame.Name) && !storeGame.IsAll ? storeGame.Name
-            : game?.DisplayName ?? "";
-
-        if (hit.IsRomHack)
-        {
-            var roms = _catalog.RomFolderFor(system);
-            if (!string.IsNullOrEmpty(roms))
-                return roms;
-        }
-
-        if (hit.Section == "Saves")
-        {
-            var path = game?.SavePath ?? GameLibrary.SavePathFor(system, titleId, _library.Eden.Primary, _catalog);
-            return path ?? throw new InvalidOperationException(
-                "No save folder known. Connect to the Deck and pick a game with a Title ID or RetroArch path.");
-        }
-
-        if (hit.Section == "Texture packs" || PackStore.IsCartRomSystem(system))
-        {
-            var path = game?.TexturePath ?? GameLibrary.TexturePathFor(name, system, titleId, _catalog);
-            if (!string.IsNullOrEmpty(path))
-                return path;
-            var key = PackStore.FoldRomFolderKey(system);
-            if (_catalog.TextureRoots.TryGetValue(key, out var root) && !string.IsNullOrEmpty(root))
-                return AppCatalog.RelocateKnownPath(root);
-            if (PackStore.IsCartRomSystem(system))
-                throw new InvalidOperationException(
-                    "No mod folder known for " + system +
-                    ". ROM patches (.bps/.ips/.ups) are written as a new ROM in the ROM folder.");
-            throw new InvalidOperationException("No texture folder known for this game.");
-        }
-
-        if (SwitchModLayout.IsSwitch(system) && !string.IsNullOrEmpty(titleId))
-            return DeckClient.Combine(_catalog.EdenMods, titleId);
-        if (!string.IsNullOrEmpty(game?.ModPath) &&
-            (string.IsNullOrEmpty(titleId) ||
-             game.ModPath.EndsWith(titleId, StringComparison.OrdinalIgnoreCase)))
-            return game.ModPath;
-        if (SwitchModLayout.IsSwitch(system) && !string.IsNullOrEmpty(titleId))
-            return DeckClient.Combine(_catalog.EdenMods, titleId);
-        throw new InvalidOperationException(
-            SwitchModLayout.IsSwitch(system)
-                ? "No mod folder known. In the Store pick a Switch game with a Program ID."
-                : "No mod folder known for " + (string.IsNullOrWhiteSpace(system) ? "this game" : system) + ".");
-    }
-
-    private string? ResolveTitleId(StoreGame storeGame, PackHit hit)
-    {
-        var system = ResolveSystem(storeGame, hit);
-        if (!SwitchModLayout.IsSwitch(system))
-            return null;
-
-        var lib = MatchLibraryGame(storeGame, hit);
-        if (!string.IsNullOrWhiteSpace(lib?.TitleId))
-            return lib.TitleId;
-        if (!storeGame.IsAll && SwitchModLayout.IsSwitch(storeGame.System) &&
-            !string.IsNullOrWhiteSpace(storeGame.TitleId))
-            return storeGame.TitleId;
-        var catalog = _catalog.StoreGames.FirstOrDefault(g =>
-            !string.IsNullOrEmpty(g.TitleId) &&
-            (g.SameIdentity(storeGame) || (!storeGame.IsAll && g.MatchesTitle(storeGame.Name))));
-        return catalog?.TitleId;
-    }
-
-    private string ResolveSystem(StoreGame storeGame, PackHit hit) =>
-        PackStore.ResolveSystem(hit, _catalog, storeGame);
-
-    private GameEntry? MatchLibraryGame(StoreGame storeGame, PackHit hit)
-    {
-        var games = Games.ToList();
-        if (!storeGame.IsAll)
-        {
-            var exact = games.FirstOrDefault(g => g.Identity.SameIdentity(storeGame));
-            if (exact is not null) return exact;
-        }
-
-        var matches = new List<GameEntry>();
-        if (hit.SourceGameId is int gid)
-        {
-            var catalog = _catalog.StoreGames.FirstOrDefault(g => g.GameBananaIds.Contains(gid));
-            if (catalog is not null)
-            {
-                matches.AddRange(games.Where(g =>
-                    catalog.MatchesTitle(StoreGame.StripVariant(g.DisplayName)) &&
-                    catalog.MatchesSystem(g.System)));
-            }
-        }
-
-        if (matches.Count == 0 && !string.IsNullOrWhiteSpace(hit.GameName))
-        {
-            matches.AddRange(games.Where(g =>
-                g.Identity.MatchesTitle(hit.GameName) &&
-                (string.IsNullOrWhiteSpace(hit.Platform) ||
-                 string.Equals(g.System, hit.Platform, StringComparison.OrdinalIgnoreCase) ||
-                 StoreGame.FoldSystem(g.System) == StoreGame.FoldSystem(hit.Platform))));
-        }
-
-        if (matches.Count == 0 && !storeGame.IsAll)
-        {
-            if (!string.IsNullOrEmpty(storeGame.TitleId))
-            {
-                matches.AddRange(games.Where(g =>
-                    string.Equals(g.TitleId, storeGame.TitleId, StringComparison.OrdinalIgnoreCase)));
-            }
-
-            if (matches.Count == 0)
-            {
-                matches.AddRange(games.Where(g =>
-                    storeGame.MatchesTitle(StoreGame.StripVariant(g.DisplayName)) &&
-                    (string.IsNullOrEmpty(storeGame.System) ||
-                     string.Equals(g.System, storeGame.System, StringComparison.OrdinalIgnoreCase))));
-            }
-        }
-
-        if (!storeGame.IsAll && storeGame.IsTranslation)
-            return PreferRom(matches.Where(g => g.IsTranslation));
-        if (!storeGame.IsAll)
-            return PreferRom(matches.Where(g => !g.IsTranslation));
-        return PreferRom(matches);
-    }
-
-    private static GameEntry? PreferRom(IEnumerable<GameEntry> games)
-    {
-        var list = games.ToList();
-        return list.FirstOrDefault(g => !g.IsTranslation && !g.IsRomHack)
-               ?? list.FirstOrDefault(g => !g.IsTranslation)
-               ?? list.FirstOrDefault();
-    }
+    private async void ApplyRomHack_Click(object sender, RoutedEventArgs e) =>
+        await ApplyPatchAsync(GameList.SelectedItem as GameEntry);
 
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
@@ -2025,7 +1066,7 @@ public partial class MainWindow : Window
 
     private async void Window_Drop(object sender, DragEventArgs e)
     {
-        if (_miiPanel?.IsWorking == true)
+        if (_busy || OtherWork || _drainingStoreQueue)
         {
             e.Handled = true;
             return;
@@ -2035,6 +1076,11 @@ public partial class MainWindow : Window
         var paths = ((string[])e.Data.GetData(DataFormats.FileDrop)!)
             .Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
         if (paths.Length == 0) return;
+        if (MainTabs.SelectedIndex is TabDash or TabOptimize)
+        {
+            await ImportLibraryAsync(paths);
+            return;
+        }
         var dest = FolderAtDrop(e);
         await UploadLocalPaths(paths.Select(p => (p, dest)));
     }
@@ -2077,19 +1123,11 @@ public partial class MainWindow : Window
         {
             foreach (var (path, dest) in list)
             {
-                if (!_client.Exists(dest))
-                {
-                    try { _client.EnsureDirectory(dest); } catch { /* exists or parent missing */ }
-                }
-                if (Directory.Exists(path))
-                    _client.UploadFolder(path, dest, msg => Dispatcher.Invoke(() => FooterText.Text = msg));
-                else
-                    _client.UploadFile(path, dest, msg => Dispatcher.Invoke(() => FooterText.Text = msg));
+                FileWorkspace.Upload(_client, path, dest, msg => Dispatcher.BeginInvoke(() => FooterText.Text = msg));
             }
         });
-        FooterText.Text = "Upload done";
         Navigate(_cwd, push: false);
-        await ScanGamesLibraryAsync(overlay: false);
+        await OptimizerPanel.RefreshAfterImportAsync();
     }
 
     private string RouteDestination(string localPath, string fallbackDir)
@@ -2102,6 +1140,8 @@ public partial class MainWindow : Window
             if (IsAmbiguousDiscImage(ext) && DiscPackRouting.IsDiscSystem(game.System))
                 return _catalog.RomFolderFor(game.System) ?? fallbackDir;
         }
+        if (SystemCatalog.Candidates(localPath).Count > 1)
+            return DeckClient.Combine(LibraryPaths.Current.RomsRoot, "Inbox");
         if (!string.IsNullOrEmpty(ext) && _catalog.InstallRoutes.TryGetValue(ext, out var routed))
             return AppCatalog.RelocateKnownPath(routed);
 
@@ -2184,17 +1224,7 @@ public partial class MainWindow : Window
         };
         if (dlg.ShowDialog(this) != true) return;
 
-        var name = Path.GetFileName(dlg.FileName);
-        var remote = "/tmp/sesame-" + DateTime.Now.ToString("HHmmss") + "-" + name;
-        await RunBusy("Script uploaden…", () =>
-            _client.UploadFile(dlg.FileName, "/tmp", remoteName: Path.GetFileName(remote)));
-        if (!_client.IsConnected) return;
-
-        ApplyTerminalVisible(true);
-        TermBox.Focus();
-        var quoted = DeckClient.ShQuote(remote);
-        _client.SendShell(ScriptCommand(quoted, Path.GetExtension(name)) + "\r");
-        FooterText.Text = "Script gestart in de terminal";
+        await RunScriptFileAsync(dlg.FileName);
     }
 
     private void PasteToShell()
@@ -2226,71 +1256,6 @@ public partial class MainWindow : Window
         FooterText.Text = scripts.Count == 1
             ? "Script gestart: " + scripts[0].Name
             : scripts.Count + " scripts gestart in de terminal";
-    }
-
-    private static bool IsDeckScript(RemoteItem item)
-    {
-        if (item.IsDirectory) return false;
-        return Path.GetExtension(item.Name).ToLowerInvariant() is
-            ".sh" or ".bash" or ".zsh" or ".fish" or ".py" or ".ps1";
-    }
-
-    private static string ScriptCommand(string quotedPath, string? extension)
-    {
-        return extension?.ToLowerInvariant() switch
-        {
-            ".py" => "python3 " + quotedPath,
-            ".ps1" => "(command -v pwsh >/dev/null && pwsh -NoLogo -File " + quotedPath +
-                      ") || (command -v powershell >/dev/null && powershell -File " + quotedPath +
-                      ") || echo 'PowerShell (pwsh) staat niet op de Deck.'",
-            _ => "bash " + quotedPath
-        };
-    }
-
-    private static string ToLinuxInput(string text) => text.Replace('\\', '/');
-
-    private static string? MapTerminalKey(Key key, bool ctrl, bool alt)
-    {
-        if (alt) return null;
-        if (ctrl)
-        {
-            return key switch
-            {
-                Key.C => "\u0003",
-                Key.D => "\u0004",
-                Key.Z => "\u001a",
-                Key.L => "\u000c",
-                Key.U => "\u0015",
-                Key.W => "\u0017",
-                Key.R => "\u0012",
-                Key.A => "\u0001",
-                Key.E => "\u0005",
-                Key.K => "\u000b",
-                Key.H => "\u0008",
-                _ when key is >= Key.A and <= Key.Z =>
-                    ((char)(key - Key.A + 1)).ToString(),
-                _ => null
-            };
-        }
-
-        return key switch
-        {
-            Key.Return or Key.Enter => "\r",
-            Key.Back => "\u007f",
-            Key.Tab => "\t",
-            Key.Escape => "\u001b",
-            Key.Up => "\u001b[A",
-            Key.Down => "\u001b[B",
-            Key.Right => "\u001b[C",
-            Key.Left => "\u001b[D",
-            Key.Home => "\u001b[H",
-            Key.End => "\u001b[F",
-            Key.Delete => "\u001b[3~",
-            Key.Insert => "\u001b[2~",
-            Key.PageUp => "\u001b[5~",
-            Key.PageDown => "\u001b[6~",
-            _ => null
-        };
     }
 
     private void ResetTerminal(string message)
@@ -2340,9 +1305,49 @@ public partial class MainWindow : Window
             item.DisplayName = item.Name;
     }
 
+    private void FileHome_Click(object sender, RoutedEventArgs e) => Navigate(_client.Home);
+
+    private async void FileUpload_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_client.IsConnected || _busy) return;
+        var dialog = new OpenFileDialog { Multiselect = true, Title = "Upload to " + _cwd + " · Keep both on conflicts" };
+        if (dialog.ShowDialog(this) == true)
+            await UploadLocalPaths(dialog.FileNames.Select(file => (file, _cwd)));
+    }
+
+    private void FileSearch_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) FileSearch.Clear();
+        if (e.Key == Key.Enter && FileList.Items.Count > 0)
+        {
+            FileList.SelectedIndex = 0;
+            FileList.Focus();
+            FileList.ScrollIntoView(FileList.SelectedItem);
+        }
+    }
+
+    private void FilterFiles()
+    {
+        FileList.ItemsSource = FileWorkspace.View(_folderItems, FileSearch.Text, FileKind.SelectedIndex,
+            FileOrder.SelectedIndex, FileHidden.IsChecked == true);
+        FileStats();
+    }
+
+    private void FileStats()
+    {
+        var selection = FileList.SelectedItems.Cast<RemoteItem>().ToList();
+        FileSummary.Text = FileWorkspace.Summary(_folderItems.Count, FileList.Items.Count, selection) +
+            (selection.Count == 0 ? "   ·   Ctrl+F to find   ·   Copies keep both versions" : "");
+        FileBack.IsEnabled = _back.Count > 0;
+        FileOpen.IsEnabled = FileDownload.IsEnabled = selection.Count > 0;
+        FileDelete.IsEnabled = selection.Count > 0 && !selection.Any(f => f.IsLink);
+        FileRename.IsEnabled = selection.Count == 1;
+    }
+
     private void Navigate(string path, bool push = true, bool showFilesTab = true)
     {
         if (!_client.IsConnected || string.IsNullOrWhiteSpace(path)) return;
+        path = FileWorkspace.Resolve(path, _cwd, _client.Home);
         var gen = ++_navGen;
         if (showFilesTab)
             MainTabs.SelectedIndex = TabFiles;
@@ -2358,14 +1363,17 @@ public partial class MainWindow : Window
             if (gen != _navGen) return;
             if (push && !string.Equals(_cwd, path, StringComparison.Ordinal))
                 _back.Push(_cwd);
+            var changedFolder = path != _cwd;
             _cwd = path;
             PathBox.Text = path;
-            Files.Clear();
-            foreach (var item in items)
+            _folderItems = items;
+            foreach (var item in items) ApplyDisplayAlias(item);
+            if (changedFolder)
             {
-                ApplyDisplayAlias(item);
-                Files.Add(item);
+                FileSearch.Clear();
+                FileKind.SelectedIndex = 0;
             }
+            FilterFiles();
             FooterText.Text = $"{items.Count} items in {path}";
             RefreshDashboard();
         }
@@ -2376,7 +1384,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ScanGamesLibraryAsync(bool overlay = true)
+    private async Task ScanGamesLibraryAsync(bool overlay = true, IReadOnlyList<RomFileHit>? snapshot = null)
     {
         if (!_client.IsConnected) return;
         if (overlay) ShowWork("Scanning games…", "Reading ROM folders and mods on the Deck. This can take a moment.");
@@ -2385,29 +1393,9 @@ public partial class MainWindow : Window
         {
             var catalog = _catalog;
             var client = _client;
-            var (games, installed) = await Task.Run(() =>
-            {
-                var found = _library.Scan(client, catalog);
-                var mods = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var game in found.Where(g =>
-                             !string.IsNullOrEmpty(g.TitleId) && !string.IsNullOrEmpty(g.ModPath)))
-                {
-                    try
-                    {
-                        mods[game.TitleId!] = client.Exists(game.ModPath!)
-                            ? client.List(game.ModPath!)
-                                .Where(i => i.IsDirectory)
-                                .Select(i => i.Name)
-                                .ToList()
-                            : [];
-                    }
-                    catch
-                    {
-                        // map blijft leeg tot de volgende scan
-                    }
-                }
-                return (found, mods);
-            });
+            var key = client.ActiveProfile?.Id;
+            var (games, installed) = await Task.Run(() => _library.ScanWithMods(client, catalog, snapshot));
+            if (!client.IsConnected || client.ActiveProfile?.Id != key) return;
             Games.Clear();
             foreach (var g in games) Games.Add(g);
             foreach (var item in ManualShortcutStore.Load()
@@ -2419,14 +1407,15 @@ public partial class MainWindow : Window
                     Games.Add(entry);
             }
             BuildQuickAccess();
-            StorePanel.SetGames(_catalog.StoreGames, games.Select(x => x.Identity));
+            StorePanel.SetGames(_catalog.StoreGames, Games.Select(x => x.Identity));
             StorePanel.RefreshLocalState(installed);
             FooterText.Text = $"Games: {Games.Count}";
             RefreshDashboard();
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, AppBrand.ShortName);
+            if (overlay) MessageBox.Show(ex.Message, AppBrand.ShortName);
+            else FooterText.Text = ex.Message;
         }
         finally
         {
@@ -2447,28 +1436,33 @@ public partial class MainWindow : Window
         };
     }
 
+    private async void AddSource_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = _cwd.TrimEnd('/');
+        if (!_client.IsConnected || LibraryPaths.ParseScanFolders(folder).Count == 0) return;
+        try
+        {
+            var paths = LibraryPaths.Current;
+            if (paths.RomsRoot != folder && !paths.ScanFolders.Contains(folder))
+            {
+                paths.ScanFolders.Add(folder);
+                LibraryPaths.Save(syncLaunchers: false);
+            }
+            MainTabs.SelectedIndex = TabOptimize;
+            await OptimizerPanel.RefreshAfterImportAsync();
+        }
+        catch (Exception ex) { FooterText.Text = ex.Message; }
+    }
+
     private async Task DashboardScanAsync()
     {
         if (!_client.IsConnected)
         {
-            MessageBox.Show(this, "Connect to the Steam Deck first.", "Scan");
+            FooterText.Text = "Connect to the Steam Deck first.";
             return;
         }
-        if (_workOpen) return;
-        ShowWork("Scanning apps…", "Looking up desktop entries and Flatpaks on the Deck.");
-        try
-        {
-            await AppsPanel.ScanAsync(overlay: false);
-            ShowWork("Scanning games…", "Reading ROM folders and mods on the Deck.");
-            await ScanGamesLibraryAsync(overlay: false);
-            ShowWork("Scanning library…", "Reading ROMs, Hydra games and apps for Optimize.");
-            await OptimizerPanel.ScanLibraryAsync(overlay: false);
-            FooterText.Text = $"Scan done · {AppsPanel.Count} apps · {Games.Count} games · {OptimizerPanel.Count} for Optimize";
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, "Scan");
-        }
+        ShowWork("Scanning library", "Looking for games, apps and existing artwork…");
+        try { await OptimizerPanel.ScanLibraryAsync(overlay: false); }
         finally
         {
             HideWork();
@@ -2496,7 +1490,7 @@ public partial class MainWindow : Window
             }
         }
         MainTabs.SelectedIndex = TabOptimize;
-        await OptimizerPanel.RunOptimizeInteractiveAsync(selectAllIfEmpty: true);
+        await OptimizerPanel.RunOptimizeInteractiveAsync();
         RefreshDashboard();
     }
 
@@ -2505,10 +1499,12 @@ public partial class MainWindow : Window
         DashPanel.UpdateStats(new DashboardStats
         {
             Connected = _client.IsConnected,
-            FileCount = Files.Count,
+            FileCount = _folderItems.Count,
             Folder = _cwd,
             AppCount = AppsPanel.Count,
             GameCount = Games.Count,
+            ReviewCount = OptimizerPanel.ReviewCount,
+            Covers = OptimizerPanel.Covers,
             OptimizeCount = OptimizerPanel.Count,
             InSteamCount = OptimizerPanel.InSteamCount,
             SelectedCount = OptimizerPanel.SelectedCount,
@@ -2607,5 +1603,16 @@ public partial class MainWindow : Window
         string? result = null;
         ok.Click += (_, _) => { result = box.Text; win.DialogResult = true; };
         return win.ShowDialog() == true ? result : null;
+    }
+
+    private void ClearGameSearch_Click(object sender, RoutedEventArgs e) => GameSearch.Text = "";
+
+    private void UpdateGameActions()
+    {
+        var game = GameList.SelectedItem as GameEntry;
+        GameFolder.IsEnabled = !string.IsNullOrEmpty(game?.RomPath);
+        GameMods.IsEnabled = !string.IsNullOrEmpty(game?.ModPath);
+        GameTextures.IsEnabled = !string.IsNullOrEmpty(game?.TexturePath);
+        GameSaves.IsEnabled = !string.IsNullOrEmpty(game?.SavePath);
     }
 }

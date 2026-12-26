@@ -62,7 +62,7 @@ public partial class LaunchersPage : UserControl
     {
         LaunchConfigStore.Load();
         EmulatorBox.ItemsSource = EmulatorLaunch.Ids;
-        RomsBox.Text = LaunchConfigStore.Current.RomsRoot;
+        RefreshRoot();
         ToolsBox.Text = LaunchConfigStore.Current.ToolsRoot;
         LaunchersBox.Text = LaunchConfigStore.Current.LaunchersRoot;
         FlatpakBox.Text = LaunchConfigStore.Current.Flatpak;
@@ -71,16 +71,17 @@ public partial class LaunchersPage : UserControl
             SystemList.SelectedIndex = 0;
     }
 
+    public void RefreshRoot() => RomsBox.Text = LibraryPaths.Current.RomsRoot;
+
     public void Commit()
     {
         SaveFields();
-        LaunchConfigStore.Current.RomsRoot = RomsBox.Text?.Trim() ?? "";
+        LaunchConfigStore.Current.RomsRoot = LibraryPaths.Current.RomsRoot;
         LaunchConfigStore.Current.ToolsRoot = ToolsBox.Text?.Trim() ?? "";
         LaunchConfigStore.Current.LaunchersRoot = LaunchersBox.Text?.Trim() ?? "";
         LaunchConfigStore.Current.Flatpak = FlatpakBox.Text?.Trim() ?? "";
         LaunchConfigStore.Save();
-        LibraryPaths.Current.RomsRoot = LaunchConfigStore.Current.RomsRoot;
-        LibraryPaths.Save(syncLaunchers: false);
+
     }
 
     private void System_Changed(object? sender, SelectionChangedEventArgs e)
@@ -125,7 +126,7 @@ public partial class LaunchersPage : UserControl
 
     private void Layout_Changed(object? sender, RoutedEventArgs e)
     {
-        LaunchConfigStore.Current.RomsRoot = RomsBox.Text?.Trim() ?? "";
+        LaunchConfigStore.Current.RomsRoot = LibraryPaths.Current.RomsRoot;
         LaunchConfigStore.Current.ToolsRoot = ToolsBox.Text?.Trim() ?? "";
         LaunchConfigStore.Current.LaunchersRoot = LaunchersBox.Text?.Trim() ?? "";
         LaunchConfigStore.Current.Flatpak = FlatpakBox.Text?.Trim() ?? "";

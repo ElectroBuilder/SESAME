@@ -21,6 +21,9 @@ public partial class AppsPage : UserControl
     {
         InitializeComponent();
         AppList.ItemsSource = _apps;
+        AppSearch.TextChanged += (_, _) => FilterRows();
+        AppList.SelectionChanged += (_, _) => UpdateAppActions();
+        UpdateAppActions();
     }
 
     public void OnConnected()
@@ -32,6 +35,7 @@ public partial class AppsPage : UserControl
             if (_apps.All(a => !string.Equals(a.RomPath, game.RomPath, StringComparison.OrdinalIgnoreCase)))
                 _apps.Add(game);
         }
+        FilterRows();
     }
 
     public async Task EnsureScannedAsync()
@@ -42,10 +46,23 @@ public partial class AppsPage : UserControl
 
     private async void Scan_Click(object? sender, RoutedEventArgs e) => await ScanAsync();
 
+    public void SetApps(IReadOnlyList<OptimizerGame> found)
+    {
+        _apps.Clear();
+        foreach (var app in found)
+            _apps.Add(app);
+        FilterRows();
+        HintText.Text = found.Count == 0
+            ? "No known native apps found."
+            : $"{found.Count} native apps. Duplicates are merged.";
+        StatusChanged?.Invoke($"Apps: {found.Count}");
+    }
+
     public async Task ScanAsync(bool overlay = true)
     {
         var session = DeckSession.Current;
         if (!session.Connected || _busy) return;
+        var profile = session.Client.ActiveProfile;
         _busy = true;
         if (overlay)
         {
@@ -62,13 +79,7 @@ public partial class AppsPage : UserControl
                         if (overlay) BusyText.Text = t;
                         StatusChanged?.Invoke(t);
                     }))));
-            _apps.Clear();
-            foreach (var app in found)
-                _apps.Add(app);
-            HintText.Text = found.Count == 0
-                ? "No known native apps found."
-                : $"{found.Count} native apps. Duplicates are merged.";
-            StatusChanged?.Invoke($"Apps: {found.Count}");
+            if (session.Client.ActiveProfile == profile) SetApps(found);
         }
         catch (Exception ex)
         {
@@ -89,6 +100,7 @@ public partial class AppsPage : UserControl
         if (await dlg.ShowDialog<bool>(owner) != true) return;
         ManualShortcutStore.Upsert(dlg.Result);
         var game = ManualShortcutStore.ToGame(dlg.Result);
+        AppSearch.Text = "";
         _apps.Add(game);
         ManualChanged?.Invoke(game);
         HintText.Text = game.DisplayName + " added. It stays until you remove it.";
@@ -112,6 +124,31 @@ public partial class AppsPage : UserControl
         if (AppList.SelectedItem is not OptimizerGame game || !game.IsManual) return;
         ManualShortcutStore.Delete(game.ManualId);
         _apps.Remove(game);
+        FilterRows();
         ManualRemoved?.Invoke(game.ManualId);
+    }
+
+    private void FilterRows()
+    {
+        var selected = AppList.SelectedItem;
+        AppList.ItemsSource = string.IsNullOrWhiteSpace(AppSearch.Text) ? _apps :
+            _apps.Where(row => LibraryManager.Matches(row, 0, null, AppSearch.Text)).ToList();
+        if (selected is not null && AppList.Items.Contains(selected)) AppList.SelectedItem = selected;
+    }
+
+    public void Clear()
+    {
+        AppSearch.Text = "";
+        _apps.Clear();
+        FilterRows();
+        HintText.Text = "Connect to the Deck first.";
+    }
+
+    private void ClearAppSearch_Click(object? sender, RoutedEventArgs e) => AppSearch.Text = "";
+
+    private void UpdateAppActions()
+    {
+        ChooseApp.IsEnabled = AppList.SelectedItem is OptimizerGame;
+        RemoveApp.IsEnabled = AppList.SelectedItem is OptimizerGame { IsManual: true };
     }
 }

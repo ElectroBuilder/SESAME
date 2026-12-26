@@ -7,8 +7,8 @@
         Foreground="{DynamicResource Text}">
   <DockPanel Margin="20">
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
-      <Button Content="No" Click="No_Click"/>
-      <Button Classes="accent" Content="Yes" Click="Yes_Click"/>
+      <Button Content="No" x:Name="NoButton" IsCancel="True" Click="No_Click"/>
+      <Button Classes="accent" Content="Yes" x:Name="YesButton" Click="Yes_Click"/>
     </StackPanel>
     <ScrollViewer MaxHeight="360" HorizontalScrollBarVisibility="Disabled">
       <TextBlock x:Name="MessageText" TextWrapping="Wrap" LineHeight="20"/>

@@ -17,6 +17,12 @@ public partial class ShellWindow : Window
     private const int TabGames = 3;
     private const int TabOptimize = 4;
     private const int TabStore = 5;
+    private const int TabMiis = 6;
+    private MiiView? _miis;
+    private bool _closeAccepted;
+    private bool _askingToClose;
+    private bool Mutating => OtherWork || _busy || _drainingStoreQueue;
+    private Button[] Tiles => [Tile0, Tile1, Tile2, Tile3, Tile4, Tile5, Tile6, Tile7];
 
     private readonly DeckSession _session = DeckSession.Current;
     private readonly bool _gameMode;
@@ -41,7 +47,7 @@ public partial class ShellWindow : Window
         GameRoot.IsVisible = _gameMode;
         HintBar.Text = _gameMode
             ? "A confirm    B back    D-pad / stick navigate    L/R tabs"
-            : "Drop files here to upload them to the current folder or a game.";
+            : "Open Files to add a folder, or review games in Library.";
         if (_gameMode)
         {
             WindowState = WindowState.FullScreen;
@@ -55,13 +61,40 @@ public partial class ShellWindow : Window
         }
 
         _pad = new GamepadPump(OnPad);
+        InitializeTerminal();
         _session.Changed += RefreshStatus;
         _pins.Load();
         BuildQuickAccess();
         WirePanels();
+        Closing += async (_, e) =>
+        {
+            if (_closeAccepted) return;
+            if (Mutating)
+            {
+                e.Cancel = true;
+                SetStatus("Finish the current operation before closing SESAME.");
+                return;
+            }
+            if (_miis?.HasDraft != true) return;
+            e.Cancel = true;
+            if (_askingToClose) return;
+            _askingToClose = true;
+            try
+            {
+                if (await _miis.CanLeaveAsync() && !Mutating)
+                {
+                    _closeAccepted = true;
+                    Close();
+                }
+            }
+            finally { _askingToClose = false; }
+        };
         Closed += (_, _) =>
         {
+            ArtPanel.CancelBackgroundScan();
+            _miis?.ShutDown();
             _pad.Dispose();
+            _client.ShellOutput -= ShellOutput;
             _session.Client.Dispose();
         };
         Opened += async (_, _) =>
@@ -70,24 +103,7 @@ public partial class ShellWindow : Window
             {
                 await _session.EnsureConnectedAsync();
                 AfterConnect();
-                if (!_gameMode && HostEnvironment.LocalAvailable && _session.Connected)
-                {
-                    var client = _session.Client;
-                    _ = Task.Run(() =>
-                    {
-                        try
-                        {
-                            if (SteamSession.IsSteamRunning(client))
-                                SteamSelfShortcut.TryEnsure(client);
-                            else
-                                SteamSelfShortcut.Ensure(client);
-                        }
-                        catch
-                        {
-                            /* Game Mode tile is optional until the next optimize */
-                        }
-                    });
-                }
+
             }
             catch (Exception ex)
             {
@@ -98,6 +114,24 @@ public partial class ShellWindow : Window
             if (_gameMode) FocusTile(0);
         };
         RefreshStatus();
+    }
+
+    private void OpenMiis()
+    {
+        if (_miis == null)
+        {
+            _miis = new MiiView();
+            _miis.Attach(_session.Client);
+            _miis.StatusChanged += SetStatus;
+            _miis.CanStartOperation = () => !_busy && !_drainingStoreQueue && !FilesPanel.Working && !StorePanel.Working && !_workOpen;
+            _miis.BusyChanged += busy =>
+            {
+                HeaderControls.IsEnabled = !busy;
+                WorkspaceGrid.IsEnabled = !busy;
+            };
+            MiiPanelHost.Content = _miis;
+        }
+        if (_session.Connected) _miis.OnConnected();
     }
 
     private void WirePanels()
@@ -119,6 +153,10 @@ public partial class ShellWindow : Window
             SetStatus(text);
             RefreshDashboard();
         };
+        FilesPanel.CanStartOperation = () => !_busy && !_drainingStoreQueue && !StorePanel.Working && _miis?.IsWorking != true;
+        GamesPanel.ModsScanned += StorePanel.RefreshLocalState;
+        GamesPanel.GamesChanged += () =>
+            StorePanel.SetGames(_session.Catalog.StoreGames, GamesPanel.Items.Select(g => g.Identity));
         GamesPanel.ManualChanged += ArtPanel.UpsertManual;
         GamesPanel.ManualRemoved += ArtPanel.RemoveManual;
         GamesPanel.OpenFolder += path =>
@@ -126,10 +164,18 @@ public partial class ShellWindow : Window
             MainTabs.SelectedIndex = TabFiles;
             FilesPanel.OpenPath(path);
         };
+        GamesPanel.InstallMod += InstallModAsync;
+        GamesPanel.TranslateDutch += TranslateDutchAsync;
+        GamesPanel.PatchRom += ApplyPatchAsync;
         GamesPanel.SearchPacks += game =>
         {
             MainTabs.SelectedIndex = TabStore;
             StorePanel.Prefill(game);
+        };
+        ArtPanel.LibraryScanned += async (files, games) =>
+        {
+            AppsPanel.SetApps(games.Where(g => g.ShortcutKind == ShortcutKind.App).ToList());
+            await GamesPanel.ScanAsync(false, files);
         };
         ArtPanel.StatusChanged += text =>
         {
@@ -138,8 +184,24 @@ public partial class ShellWindow : Window
         };
         ArtPanel.SetCompact(_gameMode);
         StorePanel.SetGames(_session.Catalog.StoreGames, []);
+        DashPanel.SettingsRequested += () => _ = OpenSettingsAsync();
         DashPanel.OpenTab += OpenDashboardTab;
+        DashPanel.ReviewRequested += filter =>
+        {
+            MainTabs.SelectedIndex = TabOptimize;
+            ArtPanel.ShowFilter(filter);
+        };
         DashPanel.ScanRequested += () => _ = DashboardScanAsync();
+        StorePanel.CanStartDownload = () => !_busy && !_drainingStoreQueue && !OtherWork;
+        StorePanel.InstallRequested += EnqueueStoreInstall;
+        StorePanel.DeleteRequested += async hit => { await DeletePackAsync(hit); StorePanel.RefreshActions(); };
+        StorePanel.ToggleRequested += async (hit, enabled) => { await TogglePackAsync(hit, enabled); StorePanel.RefreshActions(); };
+        StorePanel.TargetResolver = PreviewPackPath;
+        ArtPanel.ImportRequested += PickGames;
+        DragDrop.SetAllowDrop(MainTabs, true);
+        MainTabs.AddHandler(DragDrop.DragOverEvent, LibraryDrag);
+        MainTabs.AddHandler(DragDrop.DropEvent, LibraryDrop);
+        StorePanel.ScanRequested += () => _ = DashboardScanAsync();
         DashPanel.OptimizeRequested += () => _ = DashboardOptimizeAsync();
     }
 
@@ -149,7 +211,7 @@ public partial class ShellWindow : Window
         AppsPanel.OnConnected();
         GamesPanel.OnConnected();
         ArtPanel.OnConnected();
-        StorePanel.SetGames(_session.Catalog.StoreGames, GamesPanel.Items.Select(g => g.Identity));
+        if (MainTabs.SelectedIndex == TabMiis) OpenMiis();
         if (_gameMode)
             ArtPanel.SetCompact(true);
         RefreshDashboard();
@@ -170,7 +232,15 @@ public partial class ShellWindow : Window
 
     private void Tabs_Changed(object? sender, SelectionChangedEventArgs e)
     {
-        if (!_tabsReady) return;
+        if (!_tabsReady || !ReferenceEquals(e.Source, MainTabs)) return;
+        if (MainTabs.SelectedIndex == TabMiis) OpenMiis();
+        HintBar.Text = MainTabs.SelectedIndex == TabMiis
+            ? (_gameMode ? "D-pad move   A select   Menu next control   L/R part   B back" : "Edits stay in your draft until you save.")
+            : (_gameMode ? "A confirm    B back    D-pad / stick navigate    L/R tabs" : "Open Files to add a folder, or review games in Library.");
+        var files = MainTabs.SelectedIndex == TabFiles && !_gameMode;
+        QuickPane.IsVisible = QuickSplit.IsVisible = files;
+        WorkspaceGrid.ColumnDefinitions[0].Width = new GridLength(files ? 228 : 0);
+        WorkspaceGrid.ColumnDefinitions[1].Width = new GridLength(files ? 6 : 0);
         if (MainTabs.SelectedIndex == TabDash)
             RefreshDashboard();
     }
@@ -201,8 +271,27 @@ public partial class ShellWindow : Window
             "games" => TabGames,
             "optimize" => TabOptimize,
             "store" => TabStore,
+            "miis" => TabMiis,
             _ => TabDash
         };
+    }
+
+    private async void AddSource_Click(object? sender, RoutedEventArgs e)
+    {
+        var folder = FilesPanel.CurrentPath.TrimEnd('/');
+        if (!_session.Connected || LibraryPaths.ParseScanFolders(folder).Count == 0) return;
+        try
+        {
+            var paths = LibraryPaths.Current;
+            if (paths.RomsRoot != folder && !paths.ScanFolders.Contains(folder))
+            {
+                paths.ScanFolders.Add(folder);
+                LibraryPaths.Save(syncLaunchers: false);
+            }
+            MainTabs.SelectedIndex = TabOptimize;
+            await ArtPanel.ScanLibraryAsync();
+        }
+        catch (Exception ex) { FooterStatus.Text = ex.Message; }
     }
 
     private async Task DashboardScanAsync()
@@ -212,22 +301,8 @@ public partial class ShellWindow : Window
             FooterStatus.Text = "Connect to the Steam Deck first.";
             return;
         }
-        if (_workOpen) return;
-        ShowWork("Scanning apps…", "Looking up desktop entries and Flatpaks on the Deck.");
-        try
-        {
-            await AppsPanel.ScanAsync(overlay: false);
-            ShowWork("Scanning games…", "Reading ROM folders and mods on the Deck.");
-            await GamesPanel.ScanAsync(overlay: false);
-            ShowWork("Scanning library…", "Reading ROMs, Hydra games and apps for Optimize.");
-            await ArtPanel.ScanLibraryAsync(overlay: false);
-            FooterStatus.Text =
-                $"Scan done · {AppsPanel.Count} apps · {GamesPanel.Items.Count} games · {ArtPanel.Count} for Optimize";
-        }
-        catch (Exception ex)
-        {
-            FooterStatus.Text = ex.Message;
-        }
+        ShowWork("Scanning library", "Looking for games, apps and existing artwork…");
+        try { await ArtPanel.ScanLibraryAsync(overlay: false); }
         finally
         {
             HideWork();
@@ -255,7 +330,7 @@ public partial class ShellWindow : Window
             }
         }
         MainTabs.SelectedIndex = TabOptimize;
-        await ArtPanel.RunOptimizeInteractiveAsync(selectAllIfEmpty: true);
+        await ArtPanel.RunOptimizeInteractiveAsync();
         RefreshDashboard();
     }
 
@@ -268,9 +343,12 @@ public partial class ShellWindow : Window
             Folder = FilesPanel.CurrentPath,
             AppCount = AppsPanel.Count,
             GameCount = GamesPanel.Items.Count,
+            ReviewCount = ArtPanel.ReviewCount,
+            Covers = ArtPanel.Covers,
             OptimizeCount = ArtPanel.Count,
             InSteamCount = ArtPanel.InSteamCount,
             SelectedCount = ArtPanel.SelectedCount,
+            MissingArtworkCount = ArtPanel.MissingArtworkCount,
             StoreCount = _session.Catalog.StoreGames.Count
         });
     }
@@ -304,12 +382,14 @@ public partial class ShellWindow : Window
         GameHome.IsVisible = false;
         DesktopRoot.IsVisible = true;
         GameBackBtn.IsVisible = true;
+        GameRoot.IsVisible = false;
     }
 
     private void ShowHome()
     {
         if (!_gameMode) return;
         DesktopRoot.IsVisible = false;
+        GameRoot.IsVisible = true;
         GameHome.IsVisible = true;
         GameBackBtn.IsVisible = false;
         FocusTile(_tile);
@@ -319,9 +399,12 @@ public partial class ShellWindow : Window
 
     private async Task OpenSettingsAsync()
     {
-        var win = new SettingsWindow();
+        static string SettingsSnapshot() => System.Text.Json.JsonSerializer.Serialize(new { LibraryPaths.Current, Launchers = LaunchConfigStore.Current });
+        var before = SettingsSnapshot();
+        var win = new SettingsWindow { CanUpdate = () => !Mutating && _miis?.HasDraft != true };
         await win.ShowDialog(this);
-        ArtPanel.OnConnected();
+        if (_session.Connected && before != SettingsSnapshot())
+            await ArtPanel.ScanLibraryAsync(false);
         BuildQuickAccess();
     }
 
@@ -354,9 +437,29 @@ public partial class ShellWindow : Window
         RefreshStatus();
     }
 
-    private void Disconnect_Click(object? sender, RoutedEventArgs e)
+    private async void Disconnect_Click(object? sender, RoutedEventArgs e)
     {
+        if (!await CanChangeSession()) return;
+        EndSession();
+    }
+
+    private async Task<bool> CanChangeSession()
+    {
+        if (Mutating) { SetStatus("Finish the current task first."); return false; }
+        return _miis == null || await _miis.CanLeaveAsync();
+    }
+
+    private void EndSession()
+    {
+        _miis?.OnDisconnected();
+        FilesPanel.Clear();
+        GamesPanel.Clear();
+        AppsPanel.Clear();
+        StorePanel.SetGames(_session.Catalog.StoreGames);
+        ArtPanel.CancelBackgroundScan();
+        StorePanel.RefreshLocalState(new Dictionary<string, IReadOnlyList<string>>());
         _session.Disconnect();
+        ClearTerminal();
         RefreshStatus();
         RefreshDashboard();
     }
@@ -365,7 +468,6 @@ public partial class ShellWindow : Window
     {
         _tile = 0;
         OpenTab(TabOptimize, compactArt: true);
-        ArtPanel.OnConnected();
     }
 
     private void Tile1_Click(object? sender, RoutedEventArgs e)
@@ -387,11 +489,18 @@ public partial class ShellWindow : Window
         await OpenSettingsAsync();
     }
 
+    private void Tile4_Click(object? sender, RoutedEventArgs e) { _tile = 4; OpenTab(TabMiis, false); }
+    private void Tile5_Click(object? sender, RoutedEventArgs e) { _tile = 5; OpenTab(TabStore, false); }
+    private void Tile6_Click(object? sender, RoutedEventArgs e) { _tile = 6; OpenTab(TabApps, false); }
+    private void Tile7_Click(object? sender, RoutedEventArgs e) { _tile = 7; Remote_Click(sender, e); }
+
     private void GameBack_Click(object? sender, RoutedEventArgs e) => ShowHome();
 
     private async void Remote_Click(object? sender, RoutedEventArgs e)
     {
+        if (!await CanChangeSession()) return;
         var dlg = new RemoteDialog();
+        dlg.BeforeConnect = EndSession;
         await dlg.ShowDialog(this);
         if (dlg.Connected)
             AfterConnect();
@@ -400,6 +509,13 @@ public partial class ShellWindow : Window
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        if (!_gameMode || e.Source is TextBox || e.Handled) return;
+        if (DesktopRoot.IsVisible && MainTabs.SelectedIndex == TabOptimize && e.Key is Key.F2 or Key.F3)
+        {
+            OnPad(e.Key == Key.F2 ? PadAction.Native : PadAction.Gamepads);
+            e.Handled = true;
+            return;
+        }
         if (GamepadPump.TryKey(e.Key, out var action))
         {
             OnPad(action);
@@ -409,30 +525,49 @@ public partial class ShellWindow : Window
 
     private void OnPad(PadAction action)
     {
+        if (!IsActive)
+        {
+            if (_gameMode && OwnedWindows.OfType<ConfirmWindow>().FirstOrDefault(w => w.IsActive) is { } confirmation)
+                confirmation.HandlePad(action);
+            else if (_gameMode && OwnedWindows.OfType<RecompWindow>().FirstOrDefault(w => w.IsActive) is { } projects)
+                projects.HandlePad(action);
+            return;
+        }
+        if (_miis?.IsWorking == true || _askingToClose) return;
+        if (action is PadAction.Native or PadAction.Gamepads or PadAction.Projects or PadAction.CheckPads)
+        {
+            if (_gameMode && DesktopRoot.IsVisible && MainTabs.SelectedIndex == TabOptimize)
+                ArtPanel.HandlePad(action);
+            return;
+        }
         if (_gameMode && GameHome.IsVisible)
         {
             _tile = action switch
             {
-                PadAction.Left => _tile is 1 or 3 ? _tile - 1 : _tile,
-                PadAction.Right => _tile is 0 or 2 ? _tile + 1 : _tile,
-                PadAction.Up => _tile >= 2 ? _tile - 2 : _tile,
-                PadAction.Down => _tile <= 1 ? _tile + 2 : _tile,
+                PadAction.Left => _tile % 4 > 0 ? _tile - 1 : _tile,
+                PadAction.Right => _tile % 4 < 3 ? _tile + 1 : _tile,
+                PadAction.Up => _tile >= 4 ? _tile - 4 : _tile,
+                PadAction.Down => _tile < 4 ? _tile + 4 : _tile,
                 _ => _tile
             };
             FocusTile(_tile);
             if (action == PadAction.Confirm)
             {
-                Button[] tiles = [Tile0, Tile1, Tile2, Tile3];
-                tiles[_tile].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Tiles[_tile].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
             return;
         }
 
+        if (_gameMode && DesktopRoot.IsVisible && MainTabs.SelectedIndex == TabMiis &&
+            _miis?.HandlePad(action) == true) return;
         if (action == PadAction.Back && _gameMode && DesktopRoot.IsVisible)
         {
             ShowHome();
             return;
         }
+
+        if (_gameMode && DesktopRoot.IsVisible && MainTabs.SelectedIndex == TabOptimize &&
+            ArtPanel.HandlePad(action)) return;
 
         if (action is PadAction.PrevTab or PadAction.NextTab)
         {
@@ -446,7 +581,6 @@ public partial class ShellWindow : Window
 
     private void FocusTile(int index)
     {
-        Button[] tiles = [Tile0, Tile1, Tile2, Tile3];
-        tiles[Math.Clamp(index, 0, 3)].Focus();
+        Tiles[Math.Clamp(index, 0, Tiles.Length - 1)].Focus();
     }
 }

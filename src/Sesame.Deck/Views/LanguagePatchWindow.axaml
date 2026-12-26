@@ -1,0 +1,81 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Sesame.Deck.Views.LanguagePatchWindow" Width="1080" Height="650" MinWidth="780" MinHeight="480"
+        Title="To Dutch" WindowStartupLocation="CenterOwner" Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}">
+  <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Margin="18" RowSpacing="10">
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="Import…" Click="Import_Click"/>
+        <Button Content="Export…" Click="Export_Click"/>
+        <Button Content="Clear cache…" Click="Clear_Click"/>
+      </StackPanel>
+      <TextBlock Name="GameName" VerticalAlignment="Center" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="*,165,Auto" ColumnSpacing="8">
+      <TextBox Name="Query" Watermark="Find dialogue, translations or a speaker"/>
+      <ComboBox Grid.Column="1" Name="Kind" HorizontalAlignment="Stretch"/>
+      <StackPanel Grid.Column="2" Orientation="Horizontal">
+        <Button Name="Offline" Click="Offline_Click" Content="Translate offline"/>
+        <Button Name="Online" Click="Online_Click" Content="Translate online"/>
+      </StackPanel>
+    </Grid>
+    <TabControl Grid.Row="2" Name="Pages">
+      <TabItem Header="Dialogue">
+        <ListBox Name="Lines">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid ColumnDefinitions="112,*,*,78" ColumnSpacing="10" Margin="2,6">
+                <StackPanel>
+                  <TextBlock Text="{Binding Speaker}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding IdText}" FontSize="12" Foreground="{DynamicResource Muted}"/>
+                  <TextBlock Text="{Binding KindText}" FontSize="12" Foreground="{DynamicResource Muted}"/>
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{Binding Original}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                <TextBox Grid.Column="2" Text="{Binding Translation, Mode=TwoWay}" TextWrapping="Wrap" AcceptsReturn="True" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="3" Text="{Binding LengthText}" VerticalAlignment="Center"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </TabItem>
+      <TabItem Header="Expressions">
+        <ListBox Name="Phrases">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal" Spacing="16">
+                <TextBlock Text="{Binding Kind}" Width="110"/>
+                <TextBlock Text="{Binding English}" Width="270" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Dutch}" Width="270" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding Count}"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </TabItem>
+      <TabItem Header="Translation settings">
+        <StackPanel Spacing="10" Margin="14">
+          <TextBlock Name="Provider" TextWrapping="Wrap"/>
+          <TextBox Name="DeepLKey" PasswordChar="●" Watermark="DeepL API key"/>
+          <StackPanel Orientation="Horizontal">
+            <Button Content="Save key" Click="SaveKey_Click"/>
+            <Button Content="Remove key…" Click="ClearKey_Click"/>
+          </StackPanel>
+        </StackPanel>
+      </TabItem>
+    </TabControl>
+    <StackPanel Grid.Row="3" Spacing="6">
+      <ProgressBar Name="Progress" Height="5"/>
+      <TextBlock Name="Status" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <DockPanel Grid.Row="4">
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+        <Button Content="Close" Click="Close_Click"/>
+        <Button Name="Stop" Content="Stop" Click="Stop_Click"/>
+        <Button Name="BuildButton" Classes="accent" Content="Build ROM…" Click="Build_Click"/>
+      </StackPanel>
+      <TextBlock Name="Count" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+    </DockPanel>
+  </Grid>
+</Window>

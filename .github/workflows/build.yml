@@ -16,9 +16,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ariankordi/FFL-Testing
-          ref: renderer-server-prototype
+          ref: 7f2b5731ca9c853422d49c59e631c5176cfc4b1e
           path: ffl-testing
           submodules: recursive
+      - name: Restrict Mii rendering to this computer
+        shell: pwsh
+        run: |
+          $path = "ffl-testing/src/RootTask.cpp"
+          $source = Get-Content -Raw -LiteralPath $path
+          if (!$source.Contains("= INADDR_ANY;")) { throw "Renderer socket setup changed." }
+          Set-Content -LiteralPath $path -Encoding utf8NoBOM -Value $source.Replace("= INADDR_ANY;", "= htonl(INADDR_LOOPBACK);")
       - name: Install native renderer dependencies
         shell: pwsh
         run: vcpkg install --triplet x64-windows-static
@@ -83,6 +90,7 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - run: dotnet restore SESAME.sln
+      - run: dotnet test tests/Sesame.Tests -c Release --no-restore
       - run: dotnet publish src/Sesame.Windows/Sesame.Windows.csproj -c Release -r win-x64 --self-contained true -o artifacts/windows
       - uses: actions/download-artifact@v4
         with:
@@ -97,13 +105,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test native installs and controller routing offline
+        run: |
+          python3 -B -m unittest discover -s tests/scripts -v
+          bash -n src/Sesame.Windows/Scripts/sesame-dolphin.sh
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libice-dev libsm-dev libfontconfig1
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libice-dev libsm-dev libfontconfig1 libegl1-mesa-dev libgl1-mesa-dev libgl1-mesa-dri zlib1g-dev xvfb xauth
+      - run: bash scripts/build-renderer-linux.sh
+      - name: Test Deck editor with synthetic databases and Mesa
+        run: xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 dotnet run --project tests/Sesame.Deck.Smoke -c Release
       - run: dotnet publish src/Sesame.Deck/Sesame.Deck.csproj -c Release -r linux-x64 --self-contained true -o artifacts/linux-x64
       - run: test -s artifacts/linux-x64/SESAME
-      - run: chmod +x artifacts/linux-x64/SESAME
+      - run: install -m 755 install.sh artifacts/linux-x64/install.sh
+      - run: chmod +x artifacts/linux-x64/SESAME artifacts/linux-x64/Renderer/ffl_testing_2
       - uses: actions/upload-artifact@v4
         with:
           name: sesame-linux-x64
@@ -134,7 +150,27 @@ jobs:
           echo "WINDOWS_ASSET=$WINDOWS_ASSET" >> "$GITHUB_ENV"
           echo "LINUX_ASSET=$LINUX_ASSET" >> "$GITHUB_ENV"
           python3 .github/scripts/changelog_section.py "$VERSION" > release-notes.md
+          for pkg in pack/windows pack/linux-x64; do
+            cp README.md CHANGELOG.md LICENSE "$pkg/"
+            test -s "$pkg/Renderer/FFLResHigh.dat"
+            test -s "$pkg/Renderer/fs/content/body_models.csv"
+          done
+          test -s pack/windows/SESAME.exe
+          test -s pack/windows/Renderer/ffl_testing_2.exe
+          python3 - "$VERSION" <<'PY'
+          import json, pathlib, sys
+          for platform in ['windows', 'linux-x64']:
+              manifest = pathlib.Path('pack', platform, 'SESAME.deps.json')
+              deps = json.loads(manifest.read_text(encoding='utf-8-sig'))
+              libraries = deps['libraries']
+              for component in ['SESAME', 'Sesame.Core']:
+                  if component + '/' + sys.argv[1] not in libraries:
+                      sys.exit(f'Unexpected version of {component} in {manifest}')
+          PY
           python3 -c "import shutil; shutil.make_archive('${WINDOWS_ASSET%.zip}', 'zip', 'pack/windows')"
+          chmod +x pack/linux-x64/SESAME pack/linux-x64/Renderer/ffl_testing_2 pack/linux-x64/install.sh
+          test -s pack/linux-x64/Renderer/FFLResHigh.dat
+          test -s pack/linux-x64/Renderer/fs/content/body_models.csv
           tar -czf "$LINUX_ASSET" -C pack/linux-x64 .
           # Keep legacy names so already-installed SESAME versions can find the
           # new release; the versioned names remain the canonical downloads.
@@ -142,6 +178,7 @@ jobs:
           cp "$LINUX_ASSET" "$LINUX_LEGACY_ASSET"
           test -s "$WINDOWS_ASSET"
           test -s "$LINUX_ASSET"
+          sha256sum "$WINDOWS_ASSET" "$LINUX_ASSET" "$WINDOWS_LEGACY_ASSET" "$LINUX_LEGACY_ASSET" > SHA256SUMS.txt
           tar -tzf "$LINUX_ASSET" | grep -E '(^|/)SESAME$'
       - name: GitHub release
         uses: softprops/action-gh-release@v2
@@ -150,11 +187,13 @@ jobs:
           name: SESAME ${{ env.VERSION }}
           body_path: release-notes.md
           make_latest: true
+          fail_on_unmatched_files: true
           files: |
             ${{ env.WINDOWS_ASSET }}
             ${{ env.LINUX_ASSET }}
             sesame-windows.zip
             sesame-linux-x64.tar.gz
+            SHA256SUMS.txt
       - name: Refresh linux tag (installer fallback)
         uses: softprops/action-gh-release@v2
         with:

@@ -26,8 +26,6 @@ public static class ArtworkClient
     private const string Api = "https://www.steamgriddb.com/api/v2";
     private static readonly HttpClient Http = Create();
 
-    public static string LastError { get; private set; } = "";
-    public static bool LastKeyInvalid { get; private set; }
 
     /// <summary>
     /// Apps must search SteamGridDB by catalog title only — polluted SearchQuery
@@ -42,34 +40,109 @@ public static class ArtworkClient
             return app.Title;
         }
 
-        if (!string.IsNullOrWhiteSpace(game.SearchQuery))
-            return game.SearchQuery.Trim();
-        return game.DisplayName ?? "";
+        var query = game.SearchQuery?.Trim();
+        if (string.IsNullOrEmpty(query) || (game.IsRom &&
+            query.Equals(game.DisplayName + " " + game.SystemName, StringComparison.OrdinalIgnoreCase)))
+            return LibraryManager.SearchTitle(game.DisplayName);
+        return query;
     }
 
-    public static async Task<ArtworkSet?> FindAsync(string title, SystemProfile system, CancellationToken ct)
+    public static async Task<ArtworkSet?> FindAsync(string title, SystemProfile system, CancellationToken ct,
+        string? fileName = null)
     {
-        LastError = "";
-        LastKeyInvalid = false;
+        if (string.IsNullOrWhiteSpace(title)) return null;
         if (OptimizerSettings.HasSteamGridDb)
         {
-            var sgdb = await FromSteamGridDbAsync(title, system, ct);
-            if (sgdb is not null) return sgdb;
-            if (LastKeyInvalid) return null;
+            try
+            {
+                var art = await FromSteamGridDbAsync(title, system, ct);
+                if (art?.GridUrl != null)
+                {
+                    art.Grid = await DownloadAsync(art.GridUrl, ct);
+                    if (art.Grid != null) return art;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+            {
+                ct.ThrowIfCancellationRequested();
+                // Use the keyless sources when SteamGridDB is unavailable.
+            }
         }
-        else
-        {
-            LastError = "No SteamGridDB key. Set it in Settings (top right).";
-        }
-
+        ct.ThrowIfCancellationRequested();
+        var box = await FromLibretroAsync(title, system, ct, fileName);
+        if (box != null) return box;
         var steam = await FromSteamStoreAsync(title, ct);
-        if (steam is not null) return steam;
-
-        var libretro = await FromLibretroAsync(title, system, ct);
-        if (libretro is not null) return libretro;
-        if (string.IsNullOrEmpty(LastError))
-            LastError = "No cover found for " + title + ".";
+        if (steam != null) return steam;
+        ct.ThrowIfCancellationRequested();
         return null;
+    }
+
+    // Only commit a new match once the image itself has arrived. A failed manual
+    // search or a late background response must not erase a user's gallery picks.
+    public static async Task<bool> LoadCoverAsync(OptimizerGame game, CancellationToken ct, bool replace = false,
+        bool manual = false)
+    {
+        if (game.NeedsSystem || game.OptimizeLocked && game.GridBytes == null) return false;
+        var query = ArtworkSearchQuery(game);
+        var previousUrl = game.SelectedGridUrl;
+        var previousGrid = game.GridBytes;
+        var profile = SystemCatalog.FromFolder(game.SystemId) ?? SystemCatalog.Unknown(game.SystemId);
+        if (!replace && previousGrid != null) return true;
+        if (!manual && !LibraryPaths.Current.AutoCovers) return false;
+        byte[]? grid = replace ? null : await DownloadAsync(previousUrl, ct);
+        ArtworkSet? art = null;
+        if (grid == null)
+        {
+            art = await FindAsync(query, profile, ct,
+                game.IsRom && query == LibraryManager.SearchTitle(game.OriginalTitle ?? game.DisplayName) ? game.FileName : null);
+            grid = art?.Grid;
+        }
+        ct.ThrowIfCancellationRequested();
+        if (grid == null || previousUrl != game.SelectedGridUrl || previousGrid != game.GridBytes ||
+            game.OptimizeLocked || query != ArtworkSearchQuery(game)) return false;
+        if (art != null)
+        {
+            if (replace)
+            {
+                game.WideBytes = game.HeroBytes = game.LogoBytes = game.IconBytes = null;
+                game.CoverWide = game.Hero = game.Logo = game.Icon = null;
+                game.ArtworkChoices.Clear();
+            }
+            game.SteamGridDbId = art.GameId;
+            game.SelectedGridUrl = art.GridUrl;
+            game.SelectedWideUrl = replace ? art.WideUrl : game.SelectedWideUrl ?? art.WideUrl;
+            game.SelectedHeroUrl = replace ? art.HeroUrl : game.SelectedHeroUrl ?? art.HeroUrl;
+            game.SelectedLogoUrl = replace ? art.LogoUrl : game.SelectedLogoUrl ?? art.LogoUrl;
+            game.SelectedIconUrl = replace ? art.IconUrl : game.SelectedIconUrl ?? art.IconUrl;
+            game.ArtworkSource = art.Source;
+        }
+        game.GridBytes = grid;
+        game.HasArtwork = true;
+        return true;
+    }
+
+    public static async Task FillMissingAsync(IEnumerable<OptimizerGame> games, CancellationToken ct,
+        Action<OptimizerGame> preview, Action<int, int> progress, bool manual = false)
+    {
+        var queue = new System.Collections.Concurrent.ConcurrentQueue<OptimizerGame>(games.Where(g => !g.NeedsSystem && !g.OptimizeLocked &&
+            g.GridBytes == null && (manual || LibraryPaths.Current.AutoCovers)));
+        var total = queue.Count;
+        var done = 0;
+        // Bounded concurrency without a task per library entry.
+        async Task Worker()
+        {
+            while (!ct.IsCancellationRequested && queue.TryDequeue(out var game))
+            {
+                try
+                {
+                    if (await LoadCoverAsync(game, ct, manual: manual)) preview(game);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception) { game.Note = "Cover unavailable. Retry or change the search title."; }
+                if (!ct.IsCancellationRequested) progress(Interlocked.Increment(ref done), total);
+            }
+        }
+        await Task.WhenAll(Worker(), Worker(), Worker());
     }
 
     /// <summary>Official Steam store capsule art (library_600x900, hero, header, logo).</summary>
@@ -161,7 +234,7 @@ public static class ArtworkClient
             if (!doc.RootElement.TryGetProperty("items", out var items) ||
                 items.ValueKind != JsonValueKind.Array)
                 return null;
-            var want = StoreGame.FoldTitle(clean);
+            var want = MatchKey(clean);
             int? best = null;
             var bestScore = 0;
             foreach (var item in items.EnumerateArray())
@@ -169,10 +242,10 @@ public static class ArtworkClient
                 if (!item.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id))
                     continue;
                 var name = item.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                var folded = StoreGame.FoldTitle(name);
+                var folded = MatchKey(name);
                 var score = 0;
-                if (folded == want) score += 12;
-                else if (want.Length >= 4 && (folded.Contains(want) || want.Contains(folded))) score += 5;
+                if (want.Length > 0 && folded == want) score += 12;
+
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -245,7 +318,7 @@ public static class ArtworkClient
 
     public static async Task EnsureExtraAssetsAsync(ArtworkSet art, int? gameId, CancellationToken ct)
     {
-        if (gameId is null) return;
+        if (gameId is null || !OptimizerSettings.HasSteamGridDb) return;
         art.WideUrl ??= await FirstAssetAsync(
             $"grids/game/{gameId}?dimensions=920x430,460x215&nsfw=false&types=static", ct);
         art.HeroUrl ??= await FirstAssetAsync($"heroes/game/{gameId}?nsfw=false", ct);
@@ -318,13 +391,22 @@ public static class ArtworkClient
         return (false, "SteamGridDB gaf HTTP " + (int)resp.StatusCode + ". " + Truncate(body));
     }
 
+    internal static ArtworkSet FromSelection(OptimizerGame game) => new()
+    {
+        Source = game.ArtworkSource, GameId = game.SteamGridDbId, GridUrl = game.SelectedGridUrl,
+        WideUrl = game.SelectedWideUrl, HeroUrl = game.SelectedHeroUrl,
+        LogoUrl = game.SelectedLogoUrl, IconUrl = game.SelectedIconUrl,
+        Grid = game.GridBytes, Wide = game.WideBytes, Hero = game.HeroBytes,
+        Logo = game.LogoBytes, Icon = game.IconBytes
+    };
+
     public static async Task FillBytesAsync(ArtworkSet art, CancellationToken ct)
     {
-        art.Grid = await DownloadAsync(art.GridUrl, ct) ?? art.Grid;
-        art.Wide = await DownloadAsync(art.WideUrl, ct) ?? art.Wide;
-        art.Hero = await DownloadAsync(art.HeroUrl, ct);
-        art.Logo = await DownloadAsync(art.LogoUrl, ct);
-        art.Icon = await DownloadAsync(art.IconUrl, ct) ?? art.Grid;
+        art.Grid ??= await DownloadAsync(art.GridUrl, ct);
+        art.Wide ??= await DownloadAsync(art.WideUrl, ct);
+        art.Hero ??= await DownloadAsync(art.HeroUrl, ct);
+        art.Logo ??= await DownloadAsync(art.LogoUrl, ct);
+        art.Icon ??= await DownloadAsync(art.IconUrl, ct) ?? art.Grid;
     }
 
     private static async Task<ArtworkSet?> FromSteamGridDbAsync(string title, SystemProfile system, CancellationToken ct)
@@ -334,28 +416,11 @@ public static class ArtworkClient
 
         var grid = await FirstAssetAsync($"grids/game/{gameId}?dimensions=600x900,342x482&nsfw=false&types=static", ct)
                    ?? await FirstAssetAsync($"grids/game/{gameId}?nsfw=false&types=static", ct);
-        var wide = await FirstAssetAsync($"grids/game/{gameId}?dimensions=920x430,460x215&nsfw=false&types=static", ct)
-                   ?? await FirstAssetAsync($"grids/game/{gameId}?dimensions=920x430&nsfw=false", ct);
-        var hero = await FirstAssetAsync($"heroes/game/{gameId}?dimensions=1920x620&nsfw=false&types=static", ct)
-                   ?? await FirstAssetAsync($"heroes/game/{gameId}?nsfw=false", ct);
-        var logo = await FirstAssetAsync($"logos/game/{gameId}?nsfw=false&types=static", ct);
-        var icon = await FirstAssetAsync($"icons/game/{gameId}?nsfw=false", ct);
-
-        if (grid is null && wide is null && hero is null && logo is null)
+        // A library preview needs only the portrait. Resolve the other URLs
+        // lazily for the selected game or when preparing a Steam write.
+        return grid == null ? null : new ArtworkSet
         {
-            LastError = "SteamGridDB heeft deze game, maar geen bruikbare afbeeldingen.";
-            return null;
-        }
-
-        return new ArtworkSet
-        {
-            Source = "SteamGridDB",
-            GameId = gameId,
-            GridUrl = grid ?? wide,
-            WideUrl = wide ?? grid,
-            HeroUrl = hero,
-            LogoUrl = logo,
-            IconUrl = icon
+            Source = "SteamGridDB", GameId = gameId, GridUrl = grid
         };
     }
 
@@ -372,28 +437,15 @@ public static class ArtworkClient
                 StoreGame.FoldTitle(clean)
             };
 
-        JsonElement? bestHits = null;
         foreach (var term in terms.Where(t => !string.IsNullOrWhiteSpace(t))
                      .Distinct(StringComparer.OrdinalIgnoreCase))
         {
             var data = await SearchAsync(term, ct);
-            if (LastKeyInvalid) return null;
             if (data is null || data.Value.GetArrayLength() == 0) continue;
-            bestHits = data;
             var id = PickGameId(data.Value, clean, system);
             if (id is not null) return id;
         }
 
-        if (bestHits is { } fallback && fallback.GetArrayLength() > 0 &&
-            system.Id is not ("app" or "hydra" or "lutris" or "game"))
-        {
-            var first = fallback[0];
-            if (first.TryGetProperty("id", out var idEl) && idEl.TryGetInt32(out var id))
-                return id;
-        }
-
-        if (string.IsNullOrEmpty(LastError))
-            LastError = "SteamGridDB vindt geen game voor \"" + title + "\".";
         return null;
     }
 
@@ -406,22 +458,13 @@ public static class ArtworkClient
         using var resp = await Http.SendAsync(req, ct);
         var json = await resp.Content.ReadAsStringAsync(ct);
         if ((int)resp.StatusCode is 401 or 403)
-        {
-            LastKeyInvalid = true;
-            LastError = "SteamGridDB key invalid. Create a new one at steamgriddb.com/profile/preferences/api.";
-            return null;
-        }
-        if (!resp.IsSuccessStatusCode)
-        {
-            LastError = "SteamGridDB search failed (HTTP " + (int)resp.StatusCode + ").";
-            return null;
-        }
+            throw new HttpRequestException("Check the SteamGridDB key in Settings.");
+        if (!resp.IsSuccessStatusCode) return null;
 
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement.Clone();
         if (root.TryGetProperty("success", out var ok) && ok.ValueKind == JsonValueKind.False)
         {
-            LastError = ReadErrors(root) ?? "SteamGridDB gaf geen resultaat.";
             return null;
         }
         if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
@@ -429,19 +472,26 @@ public static class ArtworkClient
         return data.Clone();
     }
 
-    private static int? PickGameId(JsonElement data, string title, SystemProfile system)
+    internal static string MatchKey(string title)
     {
-        var want = StoreGame.FoldTitle(title);
+        var value = title.Replace("®", "").Replace("™", "").Replace("&", " and ");
+        value = System.Text.RegularExpressions.Regex.Replace(value.ToLowerInvariant(), @"^the\s+|,\s*the$", "");
+        return string.Concat(value.Normalize(System.Text.NormalizationForm.FormD).Where(char.IsLetterOrDigit));
+    }
+
+    internal static int? PickGameId(JsonElement data, string title, SystemProfile system)
+    {
+        var want = MatchKey(title);
+        if (want.Length == 0) return null;
         JsonElement? best = null;
         var bestScore = 0;
         foreach (var item in data.EnumerateArray())
         {
             var name = item.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
             var types = item.TryGetProperty("types", out var t) ? t.ToString() : "";
-            var folded = StoreGame.FoldTitle(name);
-            var score = 0;
-            if (folded == want) score += 12;
-            else if (want.Length >= 4 && (folded.Contains(want) || want.Contains(folded))) score += 5;
+            var folded = MatchKey(name);
+            if (folded != want) continue;
+            var score = 12;
             if (types.Contains(system.Name, StringComparison.OrdinalIgnoreCase) ||
                 types.Contains(system.Id, StringComparison.OrdinalIgnoreCase) ||
                 types.Contains(system.Category, StringComparison.OrdinalIgnoreCase))
@@ -456,9 +506,7 @@ public static class ArtworkClient
                 best = item;
             }
         }
-        // Apps/Hydra: require an exact-ish title match — never accept a weak autocomplete hit.
-        var min = system.Id is "app" or "hydra" or "lutris" or "game" ? 12 : 5;
-        if (best is null || bestScore < min) return null;
+        if (best is null) return null;
         if (!best.Value.TryGetProperty("id", out var id)) return null;
         return id.TryGetInt32(out var nId) ? nId : null;
     }
@@ -469,12 +517,6 @@ public static class ArtworkClient
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", OptimizerSettings.SteamGridDbKey);
         req.Headers.Accept.ParseAdd("application/json");
         using var resp = await Http.SendAsync(req, ct);
-        if ((int)resp.StatusCode is 401 or 403)
-        {
-            LastKeyInvalid = true;
-            LastError = "SteamGridDB key invalid.";
-            return null;
-        }
         if (!resp.IsSuccessStatusCode) return null;
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
         if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
@@ -496,15 +538,24 @@ public static class ArtworkClient
         return null;
     }
 
-    private static async Task<ArtworkSet?> FromLibretroAsync(string title, SystemProfile system, CancellationToken ct)
+    private static async Task<ArtworkSet?> FromLibretroAsync(string title, SystemProfile system, CancellationToken ct, string? fileName)
     {
         if (string.IsNullOrWhiteSpace(system.LibretroThumbs)) return null;
-        var names = new[] { title, StoreGame.StripVariant(title), title.Replace(" - ", " "), title.Replace(":", "") };
+        var original = Path.GetFileNameWithoutExtension(fileName ?? "");
+        var repo = system.LibretroThumbs.Replace(' ', '_');
+        var catalogue = await LibretroCovers.GetAsync(Http, repo, ct);
+        var match = catalogue?.Find(title, original);
+        if (catalogue != null && match == null) return null;
+        // A public API rate limit should still allow direct requests for common names.
+        string[] names = match != null ? [match] :
+            [original.Contains('(') ? original + ".png" : "", title + ".png", title + " (USA).png",
+             title + " (Europe).png", title + " (World).png"];
         foreach (var name in names.Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            ct.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(name)) continue;
-            var file = Uri.EscapeDataString(name.Trim()) + ".png";
-            var box = $"https://thumbnails.libretro.com/{Uri.EscapeDataString(system.LibretroThumbs)}/Named_Boxarts/{file}";
+            var file = Uri.EscapeDataString(name.Trim());
+            var box = $"https://raw.githubusercontent.com/libretro-thumbnails/{repo}/master/Named_Boxarts/{file}";
             var bytes = await DownloadAsync(box, ct);
             if (bytes is { Length: > 800 })
             {
@@ -534,7 +585,8 @@ public static class ArtworkClient
             using var resp = await Http.SendAsync(req, ct);
             if (!resp.IsSuccessStatusCode) return null;
             var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
-            return bytes.Length > 200 ? bytes : null;
+            using var image = CoverMask.Decode(bytes);
+            return image != null ? bytes : null;
         }
         catch
         {
@@ -553,14 +605,6 @@ public static class ArtworkClient
         return "";
     }
 
-    private static string? ReadErrors(JsonElement root)
-    {
-        if (!root.TryGetProperty("errors", out var errors)) return null;
-        if (errors.ValueKind == JsonValueKind.Array)
-            return string.Join(" ", errors.EnumerateArray().Select(e => e.GetString()).Where(s => !string.IsNullOrWhiteSpace(s)));
-        return errors.ToString();
-    }
-
     private static string Truncate(string text) =>
         string.IsNullOrWhiteSpace(text) ? "" : text.Length <= 180 ? text : text[..180] + "…";
 
@@ -568,7 +612,8 @@ public static class ArtworkClient
     {
         var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true })
         {
-            Timeout = TimeSpan.FromSeconds(30)
+            MaxResponseContentBufferSize = 24 * 1024 * 1024,
+            Timeout = TimeSpan.FromSeconds(12)
         };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) SESAME-GameOptimizer/1.0");

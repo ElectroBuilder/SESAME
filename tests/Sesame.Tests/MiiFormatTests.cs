@@ -157,6 +157,39 @@ public sealed class MiiFormatTests
     }
 
     [Fact]
+    public void Wii_eye_height_uses_the_first_big_endian_eye_word_and_preserves_padding()
+    {
+        var format = new MiiFormatWii();
+        var record = format.CreateBasicRecord("Orbit");
+        record[0x2B] |= 0x15;
+        var db = format.Insert(MiiFormatWii.CreateEmptyDatabase(), record);
+        var appearance = format.ReadAppearance(db, 0);
+        Assert.Equal(12, appearance.EyePosition);
+        appearance.EyePosition = 15;
+        appearance.EyebrowRotate = 8;
+        var edited = format.UpdateAppearance(db, 0, appearance);
+        var bytes = format.ExportRecord(edited, 0);
+        Assert.Equal(15, bytes[0x29] & 31);
+        Assert.Equal(0x15, bytes[0x2B] & 31);
+        Assert.Equal(8, format.ReadAppearance(edited, 0).EyebrowRotate);
+    }
+
+    [Fact]
+    public void Eden_new_avatars_start_with_visible_features()
+    {
+        var format = new MiiFormatSwitch();
+        var db = format.Insert(MiiFormatSwitch.CreateEmptyDatabase(), format.CreateBasicRecord("Orbit"));
+        var appearance = format.ReadAppearance(db, 0);
+        Assert.Equal(64, appearance.Height);
+        Assert.Equal(64, appearance.Build);
+        Assert.Equal(12, appearance.EyePosition);
+        Assert.Equal(4, appearance.EyeScale);
+        Assert.Equal(13, appearance.MouthPosition);
+        Assert.Equal(4, appearance.MouthScale);
+        Assert.Equal(db, format.UpdateAppearance(db, 0, appearance));
+    }
+
+    [Fact]
     public void Wii_advanced_face_parts_roundtrip_through_the_real_record_fields()
     {
         var format = new MiiFormatWii();

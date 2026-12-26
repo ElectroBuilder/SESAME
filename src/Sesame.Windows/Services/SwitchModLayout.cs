@@ -26,6 +26,9 @@ public static class SwitchModLayout
         ".ds_store", "thumbs.db", "desktop.ini"
     };
 
+    public static bool ValidProgramId(string? value) =>
+        value is { Length: 16 } && value.StartsWith("01", StringComparison.Ordinal) && value.All(Uri.IsHexDigit);
+
     public static bool IsSwitch(string? system) =>
         StoreGame.FoldSystem(system ?? "") == "switch";
 

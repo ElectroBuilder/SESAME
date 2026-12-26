@@ -16,6 +16,7 @@ public sealed class SteamShortcut
     public string RomPath { get; set; } = "";
     public List<string> Tags { get; } = new();
     public int AllowDesktopConfig { get; set; } = 1;
+    internal bool Modified { get; set; }
     public VdfNode? Extra { get; set; }
 }
 
@@ -84,31 +85,20 @@ public static class SteamShortcuts
         var data = client.ReadBytes(path);
         if (data.Length == 0) return new List<SteamShortcut>();
         var root = BinaryVdf.Read(data);
-        var map = root.Child("shortcuts") ?? root.Entries.FirstOrDefault().Value as VdfNode;
-        if (map is null) return new List<SteamShortcut>();
+        var map = root.Child("shortcuts") ?? throw new InvalidDataException("Unrecognised Steam shortcuts file.");
         return map.Maps().Select(FromNode).ToList();
     }
 
-    public static void Save(DeckClient client, string configDir, IReadOnlyList<SteamShortcut> shortcuts)
+    public static void Save(DeckClient client, string configDir, IReadOnlyList<SteamShortcut> shortcuts, bool backupExisting = true)
     {
         var path = DeckClient.Combine(configDir, "shortcuts.vdf");
-        try
+        if (backupExisting && client.Exists(path))
         {
-            if (client.Exists(path))
-                client.Execute("cp -f " + DeckClient.ShQuote(path) + " " +
-                               DeckClient.ShQuote(path + ".sesame.bak") + " 2>/dev/null || true", 8);
-        }
-        catch
-        {
-            /* backup is extra zekerheid */
-        }
-
-        // Normalize existing SESAME rows as well as newly built rows. This repairs
-        // shortcuts written by older versions where the ROM was kept in Exe/Target.
-        foreach (var shortcut in shortcuts)
-        {
-            if (IsOwned(shortcut))
-                NormalizeLaunchFields(shortcut);
+            var current = client.ReadBytes(path);
+            var backup = path + ".sesame.bak";
+            client.WriteBytes(backup, current);
+            if (!client.ReadBytes(backup).AsSpan().SequenceEqual(current))
+                throw new IOException("Steam backup verification failed. Shortcuts were not changed.");
         }
 
         var map = new VdfNode();
@@ -116,7 +106,13 @@ public static class SteamShortcuts
             map.Set(i.ToString(), ToNode(shortcuts[i]));
         var root = new VdfNode();
         root.Set("shortcuts", map);
-        client.WriteBytes(path, BinaryVdf.Write(root));
+        var data = BinaryVdf.Write(root);
+        var temp = path + ".sesame-" + Guid.NewGuid().ToString("N");
+        client.WriteBytes(temp, data);
+        if (!client.ReadBytes(temp).AsSpan().SequenceEqual(data))
+            throw new IOException("Steam shortcut verification failed.");
+        if (client.Execute($"mv -f -- {DeckClient.ShQuote(temp)} {DeckClient.ShQuote(path)} && echo OK").Trim() != "OK")
+            throw new IOException("Could not replace the Steam shortcut file.");
     }
 
     public const string OwnerTag = "SESAME";
@@ -161,21 +157,39 @@ public static class SteamShortcuts
 
     public static bool MentionsRom(SteamShortcut shortcut, string romPath)
     {
+        if (NativeRecomp.IsNative(shortcut))
+            return shortcut.LaunchOptions.Split(' ')[0] == NativeRecomp.Marker(romPath);
         var rom = NormalizeRom(romPath);
         if (rom.Length < 8) return false;
         // Flatpak apps all share /usr/bin/flatpak — never treat that as a unique ROM key.
         if (IsAmbiguousLauncher(rom)) return false;
         var hay = NormalizeRom(Hay(shortcut));
-        if (hay.Contains(rom, StringComparison.OrdinalIgnoreCase)) return true;
+        if (ContainsPath(hay, rom)) return true;
         // Broken quotes: "/home/.../Black" Jacket/game.exe vs /home/.../Black Jacket/game.exe
         var looseHay = hay.Replace("\"", "");
         var looseRom = rom.Replace("\"", "");
-        if (looseHay.Contains(looseRom, StringComparison.OrdinalIgnoreCase)) return true;
+        if (ContainsPath(looseHay, looseRom)) return true;
+        if (!LooksPcExe(rom)) return false;
         var folder = GameFolderKey(rom);
         var other = GameFolderKey(LaunchComposer.ExePath(shortcut.Exe)) ??
                     GameFolderKey(ExtractRom(shortcut) ?? "");
         return !string.IsNullOrEmpty(folder) &&
                string.Equals(folder, other, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool ContainsPath(string command, string path)
+    {
+        if (path.Length == 0) return false;
+        for (var start = 0; start < command.Length;)
+        {
+            var i = command.IndexOf(path, start, StringComparison.Ordinal);
+            if (i < 0) return false;
+            var end = i + path.Length;
+            if ((i == 0 || char.IsWhiteSpace(command[i - 1]) || command[i - 1] is '"' or '\'' or '=') &&
+                (end == command.Length || char.IsWhiteSpace(command[end]) || command[end] is '"' or '\'')) return true;
+            start = i + 1;
+        }
+        return false;
     }
 
     /// <summary>
@@ -200,12 +214,16 @@ public static class SteamShortcuts
             string.Equals(hit.Id, want.Id, StringComparison.OrdinalIgnoreCase));
     }
 
-    public static SteamShortcut Build(OptimizerGame game)
+    public static SteamShortcut Build(OptimizerGame game, string home = "/home/deck")
     {
-        var steam = LaunchComposer.ForSteam(game.Target, game.StartDir, game.LaunchOptions);
-        game.Target = steam.Exe;
-        game.StartDir = steam.StartDir;
-        game.LaunchOptions = steam.LaunchOptions;
+        var steam = game.UseRecomp ? NativeRecomp.Launch(game, home)
+            : LaunchComposer.ForSteam(game.Target, game.StartDir, game.LaunchOptions);
+        if (!game.UseRecomp)
+        {
+            game.Target = steam.Exe;
+            game.StartDir = steam.StartDir;
+            game.LaunchOptions = steam.LaunchOptions;
+        }
         var appId = SteamCrc.ShortcutId(steam.Exe, game.DisplayName);
         game.SteamAppId = appId;
         var collection = SteamTabGrouping.TabName(game);
@@ -239,6 +257,15 @@ public static class SteamShortcuts
         var matches = FindReplaceCandidates(shortcuts, item).ToList();
         if (matches.Count == 0)
         {
+            // Steam normally derives IDs from title + executable. Different ROMs
+            // can share both. Never reuse an external shortcut's artwork/ID.
+            var suffix = 2;
+            var name = item.AppName;
+            while (shortcuts.Any(s => s.AppId == item.AppId))
+            {
+                item.AppName = $"{name} ({suffix++})";
+                item.AppId = SteamCrc.ShortcutId(item.Exe, item.AppName);
+            }
             shortcuts.Add(item);
             return;
         }
@@ -255,6 +282,7 @@ public static class SteamShortcuts
         if (existing.AppId != 0)
             item.AppId = existing.AppId;
 
+        existing.Modified = true;
         existing.Exe = item.Exe;
         existing.StartDir = item.StartDir;
         existing.LaunchOptions = item.LaunchOptions;
@@ -264,7 +292,6 @@ public static class SteamShortcuts
         existing.AllowDesktopConfig = item.AllowDesktopConfig;
         if (!existing.Tags.Any(t => t.Equals(OwnerTag, StringComparison.OrdinalIgnoreCase)))
             existing.Tags.Insert(0, OwnerTag);
-        EnsureCollectionTag(existing, item.Tags);
         if (!overwrite) return;
         existing.AppName = item.AppName;
         existing.Icon = string.IsNullOrEmpty(item.Icon) ? existing.Icon : item.Icon;
@@ -290,7 +317,7 @@ public static class SteamShortcuts
 
         foreach (var s in shortcuts)
         {
-            if (IsSesameLauncher(s)) continue;
+            if (!IsOwned(s)) continue;
 
             var existingApp = TryDeckAppId(s);
             if (itemApp is not null || existingApp is not null)
@@ -307,7 +334,8 @@ public static class SteamShortcuts
                 continue;
             }
 
-            if (!pc) continue;
+            if (!pc || !(LooksPcExe(s.Exe) || Hay(s).Contains("/Hydra/", StringComparison.OrdinalIgnoreCase) ||
+                         Hay(s).Contains("/Lutris/", StringComparison.OrdinalIgnoreCase))) continue;
 
             // Broken quoted paths still share the game folder name.
             if (!string.IsNullOrEmpty(folder) &&
@@ -320,11 +348,7 @@ public static class SteamShortcuts
             }
 
             if (!string.IsNullOrEmpty(name) &&
-                string.Equals(name, NormalizeName(s.AppName), StringComparison.OrdinalIgnoreCase) &&
-                (LooksPcExe(s.Exe) || Hay(s).Contains("/Hydra/", StringComparison.OrdinalIgnoreCase) ||
-                 Hay(s).Contains("/hydra/", StringComparison.OrdinalIgnoreCase) ||
-                 Hay(s).Contains("/Lutris/", StringComparison.OrdinalIgnoreCase) ||
-                 IsOwned(s)))
+                string.Equals(name, NormalizeName(s.AppName), StringComparison.OrdinalIgnoreCase))
                 yield return s;
         }
     }
@@ -369,18 +393,6 @@ public static class SteamShortcuts
         var exe = LaunchComposer.ExePath(path ?? "");
         var ext = Path.GetExtension(exe).ToLowerInvariant();
         return ext is ".exe" or ".bat" or ".cmd" or ".msi";
-    }
-
-    private static void EnsureCollectionTag(SteamShortcut existing, IReadOnlyList<string> tags)
-    {
-        var collection = tags.FirstOrDefault(t =>
-            !t.Equals(OwnerTag, StringComparison.OrdinalIgnoreCase) &&
-            !t.Equals(LegacyOwnerTag, StringComparison.OrdinalIgnoreCase));
-        if (string.IsNullOrWhiteSpace(collection)) return;
-        existing.Tags.RemoveAll(t =>
-            !t.Equals(OwnerTag, StringComparison.OrdinalIgnoreCase) &&
-            !t.Equals(LegacyOwnerTag, StringComparison.OrdinalIgnoreCase));
-        existing.Tags.Add(collection);
     }
 
     public static int RemoveLegacyFor(List<SteamShortcut> shortcuts, IEnumerable<SteamShortcut> written)
@@ -467,7 +479,7 @@ public static class SteamShortcuts
 
     private static VdfNode ToNode(SteamShortcut s)
     {
-        if (!IsOwned(s) && s.Extra is not null)
+        if (!s.Modified && s.Extra is not null)
             return s.Extra;
 
         var node = s.Extra ?? new VdfNode();

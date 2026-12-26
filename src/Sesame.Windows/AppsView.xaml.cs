@@ -21,7 +21,12 @@ public partial class AppsView : UserControl
     public AppsView()
     {
         InitializeComponent();
+        System.Windows.Data.CollectionViewSource.GetDefaultView(_apps).Filter = item =>
+            item is OptimizerGame row && LibraryManager.Matches(row, 0, null, AppSearch.Text);
         ListColumns.Attach(AppList, _apps);
+        AppSearch.TextChanged += (_, _) => ListColumns.Refresh(AppList);
+        AppList.SelectionChanged += (_, _) => UpdateAppActions();
+        UpdateAppActions();
     }
 
     public int Count => _apps.Count;
@@ -37,6 +42,7 @@ public partial class AppsView : UserControl
     public void Clear()
     {
         _scanned = false;
+        AppSearch.Clear();
         _apps.Clear();
         HintText.Text = "Connect to the Deck, then scan.";
     }
@@ -48,6 +54,21 @@ public partial class AppsView : UserControl
     }
 
     private async void Scan_Click(object sender, RoutedEventArgs e) => await ScanAsync();
+
+    public void SetApps(IReadOnlyList<OptimizerGame> found)
+    {
+        _apps.Clear();
+        foreach (var app in found)
+            _apps.Add(app);
+        ListColumns.Refresh(AppList);
+        _scanned = true;
+        var multi = found.Count(a => a.LaunchChoices.Count > 1);
+        HintText.Text = found.Count == 0
+            ? "No known native apps found. Use + App to add one yourself."
+            : $"{found.Count} native apps." +
+              (multi > 0 ? $" {multi} have more than one launch — use Choose launch." : " Duplicates are merged.");
+        StatusChanged?.Invoke($"Apps: {found.Count}");
+    }
 
     public async Task ScanAsync(bool overlay = true)
     {
@@ -67,6 +88,7 @@ public partial class AppsView : UserControl
         try
         {
             var client = _client;
+            var profile = client.ActiveProfile;
             var progress = new Progress<string>(text => Dispatcher.Invoke(() =>
             {
                 OverlayDetail.Text = text;
@@ -74,17 +96,7 @@ public partial class AppsView : UserControl
                 StatusChanged?.Invoke("Apps: " + text);
             }));
             var found = await Task.Run(() => GameOptimizerService.ScanNativeApps(client, progress));
-            _apps.Clear();
-            foreach (var app in found)
-                _apps.Add(app);
-            ListColumns.Refresh(AppList);
-            _scanned = true;
-            var multi = found.Count(a => a.LaunchChoices.Count > 1);
-            HintText.Text = found.Count == 0
-                ? "No known native apps found. Use + App to add one yourself."
-                : $"{found.Count} native apps." +
-                  (multi > 0 ? $" {multi} have more than one launch — use Choose launch." : " Duplicates are merged.");
-            StatusChanged?.Invoke($"Apps: {found.Count}");
+            if (client.ActiveProfile == profile) SetApps(found);
         }
         catch (Exception ex)
         {
@@ -190,5 +202,13 @@ public partial class AppsView : UserControl
         OverlayTitle.Text = title;
         OverlayDetail.Text = detail;
         ProgressOverlay.Visibility = Visibility.Visible;
+    }
+
+    private void ClearAppSearch_Click(object sender, RoutedEventArgs e) => AppSearch.Text = "";
+
+    private void UpdateAppActions()
+    {
+        ChooseApp.IsEnabled = AppList.SelectedItem is OptimizerGame;
+        RemoveApp.IsEnabled = AppList.SelectedItem is OptimizerGame { IsManual: true };
     }
 }

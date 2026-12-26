@@ -11,6 +11,11 @@ namespace Sesame.Services;
 public sealed class PackStore
 {
     private static readonly HttpClient Http = CreateClient();
+    private readonly HttpClient _downloads;
+
+    public PackStore() : this(Http) { }
+    public PackStore(HttpClient downloads) => _downloads = downloads;
+
     private readonly HdPacksIndex _hdPacks = new();
     private int _bananaPage = 1;
     private bool _bananaHasMore;
@@ -31,7 +36,7 @@ public sealed class PackStore
     {
         query = query.Trim();
         game ??= StoreGame.All;
-        kind = string.IsNullOrWhiteSpace(kind) ? "All" : kind;
+        kind = string.IsNullOrWhiteSpace(kind) ? "All" : kind.Replace("ROM hacks", "ROM-hacks");
         _lastQuery = query;
         _lastSource = source;
         _lastKind = kind;
@@ -54,8 +59,6 @@ public sealed class PackStore
         var kind = _lastKind;
         var game = _lastGame;
         if (!first && !_bananaHasMore) return [];
-        if (!game.IsAll)
-            await EnsureBananaIds(game, ct);
 
         var allSources = source.Equals("All sources", StringComparison.OrdinalIgnoreCase)
                          || source.Equals("Beide", StringComparison.OrdinalIgnoreCase);
@@ -67,13 +70,14 @@ public sealed class PackStore
                           || (allSources && !game.IsAll);
 
         var jobs = new List<Task<List<PackHit>>>();
+        if (first && wantBanana && !game.IsAll) await EnsureBananaIds(game, ct);
         if ((wantMods || wantTex || wantSaves) && wantBanana)
             jobs.Add(SafeSearch(() => SearchGameBanana(query, game, kind, _bananaPage, _lastSort, ct), ct));
-        if (first && wantTex)
+        if (first && wantTex && (allSources || source == "Emulation King"))
             jobs.Add(SafeSearch(() => SearchEmulationKing(query, game, ct), ct));
-        if (first && (wantTex || wantSaves))
+        if (first && (wantTex || wantSaves) && (allSources || source == HdPacksIndex.SourceName))
             jobs.Add(SafeSearch(() => _hdPacks.SearchAsync(Http, game, query, kind, ct), ct));
-        if (first && wantTex)
+        if (first && wantTex && (allSources || source == "GBAtemp"))
             jobs.Add(SafeSearch(() => SearchGbaTemp(query, game, ct), ct));
         if (first && wantSaves && wantBanana)
             jobs.Add(SafeSearch(() => SearchGameBananaFiles(query, game, ct), ct));
@@ -373,10 +377,10 @@ public sealed class PackStore
         var name = string.IsNullOrWhiteSpace(hit.FileName) ? GuessFileName(url) : hit.FileName;
         name = Sanitize(name);
         var dest = Path.Combine(localDir, name);
-        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await _downloads.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         if ((int)response.StatusCode is 403 or 503)
             throw new InvalidOperationException(
-                "De site blokkeert automatische download (Cloudflare). Open de pagina, sla de patch op en kies dat bestand.");
+                "Download blocked by the source. Use Open page to get the file.");
         response.EnsureSuccessStatusCode();
         var fromHeader = response.Content.Headers.ContentDisposition?.FileName?.Trim('"');
         if (!string.IsNullOrWhiteSpace(fromHeader))
@@ -387,23 +391,37 @@ public sealed class PackStore
         }
 
         var total = response.Content.Headers.ContentLength ?? (hit.Size > 0 ? hit.Size : 0);
-        await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = File.Create(dest);
-        var buffer = new byte[81920];
+        if (response.Content.Headers.ContentType?.MediaType?.Equals("text/html", StringComparison.OrdinalIgnoreCase) == true)
+            throw new InvalidDataException("This source returned a web page. Use Open page to get the file.");
         long read = 0;
-        int n;
-        while ((n = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+        var temp = Path.Combine(localDir, ".sesame-" + Guid.NewGuid().ToString("N") + ".part");
+        try
         {
-            await output.WriteAsync(buffer.AsMemory(0, n), ct);
-            read += n;
-            if (total > 0)
+            await using var input = await response.Content.ReadAsStreamAsync(ct);
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
             {
-                var pct = read * 100.0 / total;
-                progress?.Invoke(pct, $"Downloading {RemoteItem.FormatSize(read)} / {RemoteItem.FormatSize(total)}", false);
+                var buffer = new byte[81920];
+                int n;
+                while ((n = await input.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+                {
+                    await output.WriteAsync(buffer.AsMemory(0, n), ct);
+                    read += n;
+                    if (total > 0)
+                    {
+                        var pct = read * 100.0 / total;
+                        progress?.Invoke(pct, $"Downloading {RemoteItem.FormatSize(read)} / {RemoteItem.FormatSize(total)}", false);
+                    }
+                    else
+                        progress?.Invoke(0, "Downloading " + RemoteItem.FormatSize(read), true);
+                }
             }
-            else
-                progress?.Invoke(0, "Downloading " + RemoteItem.FormatSize(read), true);
+            ct.ThrowIfCancellationRequested();
+            if (read == 0 || response.Content.Headers.ContentLength is long expected && expected != read)
+                throw new InvalidDataException("The download is incomplete. Try again.");
+            dest = FileWorkspace.FreeName(dest, false, p => File.Exists(p) || Directory.Exists(p));
+            File.Move(temp, dest, overwrite: false);
         }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
         if (hit.Size <= 0) hit.Size = read;
         if (LooksLikeRomHack(hit.Title, hit.Summary, hit.Kind, hit.FileName ?? name, hit.Platform))
             hit.Kind = "ROM-hack";
@@ -1372,6 +1390,7 @@ public sealed class PackStore
     {
         foreach (var c in Path.GetInvalidFileNameChars())
             name = name.Replace(c, '_');
-        return name;
+        name = name.Replace('\\', '_').Trim().Trim('.');
+        return name.Length == 0 ? "pack.bin" : name;
     }
 }

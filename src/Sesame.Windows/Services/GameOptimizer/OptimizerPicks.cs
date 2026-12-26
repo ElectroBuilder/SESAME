@@ -22,6 +22,8 @@ public sealed class OptimizerPick
     public string? SelectedIconUrl { get; set; }
     public string? ArtworkSource { get; set; }
     public bool LaunchLocked { get; set; }
+    public bool? PreferNative { get; set; }
+    public bool AutoGamepads { get; set; } = true;
     public string? Target { get; set; }
     public string? StartDir { get; set; }
     public string? LaunchOptions { get; set; }
@@ -35,12 +37,15 @@ public static class OptimizerPicks
 
     public static string CurrentKey { get; set; } = "";
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
     public static void Apply(OptimizerGame game)
     {
         EnsureLoaded();
-        if (!TryFind(game, out var pick) || pick is null)
+        if (game.NeedsSystem || !TryFind(game, out var pick) || pick is null || !HostAllowsLaunch(pick))
             return;
         game.OptimizeLocked = pick.OptimizeLocked;
+        game.PreferNative = pick.PreferNative;
+        game.AutoGamepads = pick.AutoGamepads;
         game.Selected = pick.OptimizeLocked ? false : pick.Selected;
         if (!string.IsNullOrWhiteSpace(pick.DisplayName) && AllowRename(game, pick.DisplayName))
             game.DisplayName = pick.DisplayName;
@@ -85,9 +90,11 @@ public static class OptimizerPicks
         }
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
     public static void Remember(OptimizerGame game, bool save = true)
     {
         EnsureLoaded();
+        if (game.NeedsSystem) return;
         var key = ExtraShortcuts.KeyOf(game);
         if (string.IsNullOrWhiteSpace(key) && string.IsNullOrWhiteSpace(game.RomPath))
             return;
@@ -98,7 +105,7 @@ public static class OptimizerPicks
             PickKey = key,
             Selected = game.Selected,
             OptimizeLocked = game.OptimizeLocked,
-            DisplayName = game.DisplayName,
+            DisplayName = game.DisplayName == game.OriginalTitle ? "" : game.DisplayName,
             SearchQuery = game.ShortcutKind == ShortcutKind.App &&
                           DeckApps.TryMatch(game.DisplayName, game.RomPath, game.LaunchOptions, out var app)
                 ? app.Title
@@ -111,35 +118,47 @@ public static class OptimizerPicks
             SelectedIconUrl = game.SelectedIconUrl,
             ArtworkSource = game.ArtworkSource,
             LaunchLocked = game.LaunchLocked,
+            PreferNative = game.PreferNative,
+            AutoGamepads = game.AutoGamepads,
             Target = game.Target,
             StartDir = game.StartDir,
             LaunchOptions = game.LaunchOptions
         };
         if (!string.IsNullOrWhiteSpace(key))
-            _map[key] = pick;
+            _map[Scoped(CurrentKey, key)] = pick;
         // Flatpak (and similar) apps share one exe path — never index non-ROMs by RomPath.
         if (game.IsRom && !string.IsNullOrWhiteSpace(game.RomPath))
-            _map[Key(game.RomPath)] = pick;
+            _map[Scoped(CurrentKey, Key(game.RomPath))] = pick;
         if (save) Save();
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
     public static void RememberAll(IEnumerable<OptimizerGame> games)
     {
+        var changed = false;
         foreach (var game in games)
+        {
+            if (game.NeedsSystem) continue;
             Remember(game, save: false);
-        Save();
+            changed = true;
+        }
+        if (changed) Save();
     }
 
     private static bool TryFind(OptimizerGame game, out OptimizerPick? pick)
     {
+        foreach (var host in new[] { CurrentKey, "" })
+        {
+            var key = ExtraShortcuts.KeyOf(game);
+            if (!string.IsNullOrWhiteSpace(key) && _map.TryGetValue(Scoped(host, key), out pick)) return true;
+            if (game.IsRom && (_map.TryGetValue(Scoped(host, Key(game.RomPath)), out pick) ||
+                _map.TryGetValue(Scoped(host, Key(game.SystemId + "|" + game.FileName)), out pick))) return true;
+        }
         pick = null;
-        var key = ExtraShortcuts.KeyOf(game);
-        if (!string.IsNullOrWhiteSpace(key) && _map.TryGetValue(key, out pick))
-            return true;
-        if (game.IsRom && _map.TryGetValue(Key(game.RomPath), out pick))
-            return true;
-        return game.IsRom && _map.TryGetValue(Key(game.SystemId + "|" + game.FileName), out pick);
+        return false;
     }
+
+    private static string Scoped(string host, string key) => host + "\n" + key;
 
     /// <summary>
     /// Old picks indexed every Flatpak app under /usr/bin/flatpak, so Firefox/Kodi/Lutris
@@ -214,10 +233,10 @@ public static class OptimizerPicks
                 {
                     var entries = new List<KeyValuePair<string, OptimizerPick>>();
                     if (!string.IsNullOrWhiteSpace(p.PickKey))
-                        entries.Add(new(p.PickKey, p));
+                        entries.Add(new(Scoped(p.Host, p.PickKey), p));
                     // Never index Flatpak apps by shared /usr/bin/flatpak (or any app| pick).
                     if (ShouldIndexRomPath(p))
-                        entries.Add(new(Key(p.RomPath), p));
+                        entries.Add(new(Scoped(p.Host, Key(p.RomPath)), p));
                     return entries;
                 })
                 .GroupBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
@@ -251,7 +270,7 @@ public static class OptimizerPicks
         return ext.ToLowerInvariant() is
             ".iso" or ".wbfs" or ".rvz" or ".nso" or ".xci" or ".nsp" or ".nsz" or
             ".nes" or ".sfc" or ".smc" or ".n64" or ".z64" or ".v64" or ".gb" or ".gbc" or ".gba" or
-            ".nds" or ".3ds" or ".cia" or ".cue" or ".chd" or ".pbp" or ".cso" or ".bin" or
+            ".nds" or ".3ds" or ".cci" or ".cxi" or ".xiso" or ".wia" or ".cia" or ".cue" or ".chd" or ".pbp" or ".cso" or ".bin" or
             ".zip" or ".7z" or ".rar" or ".gcm" or ".gcz" or ".wad" or ".dol" or ".elf";
     }
 
@@ -307,8 +326,10 @@ public static class OptimizerPicks
         {
             var path = FilePath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(_map.Values.ToList(), Json));
-            AppDataPaths.RestrictFile(path);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(_map.Values.Distinct().ToList(), Json));
+            AppDataPaths.RestrictFile(temp);
+            File.Move(temp, path, overwrite: true);
         }
         catch
         {

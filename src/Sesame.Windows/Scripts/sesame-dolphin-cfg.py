@@ -18,7 +18,7 @@ This script does NOT invent IMU axis maps. It only:
 Live pair↔solo: sesame-joycon-watch.py (started by sesame-dolphin.sh for Wii).
 
 Game Mode: Steam Input must be Off on the Wii shortcut so SDL still sees
-Nintendo Switch Joy-Con (L/R). SESAME Optimize ForceOff handles that.
+Nintendo Switch Joy-Con (L/R). SESAME sets this on Wii shortcuts during sync.
 """
 from __future__ import annotations
 

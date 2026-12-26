@@ -73,9 +73,10 @@ public static class DolphinInput
         return !hay.Contains(WrapperName, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static void Ensure(DeckClient client)
+    public static void Ensure(DeckClient client, bool wii, bool gameCube)
     {
         InstallWrapper(client);
+        if (!wii && !gameCube) return;
         try
         {
             client.Execute(
@@ -92,13 +93,17 @@ public static class DolphinInput
             try
             {
                 client.EnsureDirectory(dir);
+                PatchIni(client, DeckClient.Combine(dir, "Dolphin.ini"), wii, gameCube);
+                if (gameCube)
+                {
+                    client.EnsureDirectory(DeckClient.Combine(dir, "Profiles/GCPad"));
+                    client.WriteText(DeckClient.Combine(dir, "Profiles/GCPad/" + ProfileName + ".ini"),
+                        GcProfile(GcPadDevice));
+                    EnsureGcPad(client, DeckClient.Combine(dir, "GCPadNew.ini"));
+                }
+                if (!wii) continue;
                 client.EnsureDirectory(DeckClient.Combine(dir, "Profiles/Wiimote"));
-                client.EnsureDirectory(DeckClient.Combine(dir, "Profiles/GCPad"));
-                PatchIni(client, DeckClient.Combine(dir, "Dolphin.ini"));
                 WriteJoy2WiiProfiles(client, dir);
-                client.WriteText(DeckClient.Combine(dir, "Profiles/GCPad/" + ProfileName + ".ini"),
-                    GcProfile(GcPadDevice));
-                EnsureGcPad(client, DeckClient.Combine(dir, "GCPadNew.ini"));
                 // DSU optional — Joy2Wii uses SDL Accel R/L; keep Alternate Input Sources harmless.
                 EnsureDsu(client, DeckClient.Combine(dir, "DSUClient.ini"));
                 DeleteObsoleteProfiles(client, dir);
@@ -183,7 +188,8 @@ public static class DolphinInput
         var rom = (game.RomPath ?? "").Replace('\\', '/').Trim().Trim('"');
         game.Target = Quote(WrapperPath);
         game.StartDir = Quote(EmulatorProbe.WrapperDir.TrimEnd('/') + "/");
-        game.LaunchOptions = Quote(rom);
+        var mode = game.SystemId == "wii" ? "--wii" : game.AutoGamepads ? "--gc" : "--gc-manual";
+        game.LaunchOptions = mode + " " + Quote(rom);
         game.IsRetroArch = false;
         game.EmulatorName = "Dolphin";
     }
@@ -193,6 +199,8 @@ public static class DolphinInput
         client.EnsureDirectory(EmulatorProbe.WrapperDir);
         client.WriteText(WrapperPath, LoadScript("Sesame.sesame-dolphin.sh"));
         client.WriteText(CfgPath, LoadScript("Sesame.sesame-dolphin-cfg.py"));
+        client.WriteText(DeckClient.Combine(EmulatorProbe.WrapperDir, "sesame-pads.py"),
+            NativeRecomp.PadScript());
         client.WriteText(WatchPath, LoadScript("Sesame.sesame-joycon-watch.py"));
         client.WriteText(
             DeckClient.Combine(EmulatorProbe.WrapperDir, "sesame-joy2wii-solo.ini"),
@@ -216,9 +224,7 @@ public static class DolphinInput
                 " " + DeckClient.ShQuote(DeckClient.Combine(EmulatorProbe.WrapperDir, "sesame-joy2wii-solo.ini")) +
                 " " + DeckClient.ShQuote(JoyConDsuPath) +
                 " " + DeckClient.ShQuote(InstallJoyCondPath) +
-                " " + DeckClient.ShQuote(DeckClient.Combine(EmulatorProbe.WrapperDir, "install-joycond.sh")) +
-                " ; python3 " + DeckClient.ShQuote(CfgPath) +
-                " >/dev/null 2>&1 || true", 60);
+                " " + DeckClient.ShQuote(DeckClient.Combine(EmulatorProbe.WrapperDir, "install-joycond.sh")), 60);
         }
         catch
         {
@@ -249,16 +255,14 @@ public static class DolphinInput
         }
     }
 
-    private static void PatchIni(DeckClient client, string path)
+    private static void PatchIni(DeckClient client, string path, bool wii, bool gameCube)
     {
         var text = ReadUtf8(client, path);
-        if (string.IsNullOrWhiteSpace(text))
-            text = "[Core]\nSIDevice0 = 6\nWiimoteSource0 = 1\n[Input]\nBackgroundInput = True\n";
-        text = SetIni(text, "Core", "SIDevice0", "6");
-        text = SetIni(text, "Core", "WiimoteSource0", "1");
-        text = SetIni(text, "Core", "WiimoteSource1", "1");
-        text = SetIni(text, "Core", "WiimoteSource2", "1");
-        text = SetIni(text, "Core", "WiimoteSource3", "1");
+        if (gameCube && GetIni(text, "Core", "SIDevice0") is "" or "0")
+            text = SetIni(text, "Core", "SIDevice0", "6");
+        if (wii)
+            for (var i = 0; i < 4; i++)
+                text = SetIni(text, "Core", "WiimoteSource" + i, "1");
         text = SetIni(text, "Input", "BackgroundInput", "True");
         client.WriteText(path, text);
     }
@@ -316,34 +320,17 @@ public static class DolphinInput
         }
 
         var device = GetIni(text, "GCPad1", "Device");
-        // Keep a real external pad; replace empty / Virtual Gamepad / Deck naming drift.
-        if (string.IsNullOrWhiteSpace(device) ||
-            IsDisconnectedVirtualPad(device) ||
-            IsSteamDeckPad(device) ||
-            IsJoyConDevice(device))
+        // Do not guess which pads will be attached in Game Mode. The wrapper
+        // checks SDL at launch and leaves manually assigned devices alone.
+        if (string.IsNullOrWhiteSpace(device))
+        {
             text = SetIni(text, "GCPad1", "Device", GcPadDevice);
-        if (IsJoyConDevice(device))
-            text = SetIni(text, "GCPad1", "Source", "0");
-        client.WriteText(path, text);
+            client.WriteText(path, text);
+        }
     }
 
     private static bool IsDisconnectedVirtualPad(string? device) =>
         (device ?? "").Contains("Virtual Gamepad", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsSteamDeckPad(string? device)
-    {
-        var d = device ?? "";
-        return d.Contains("Steam Deck", StringComparison.OrdinalIgnoreCase) ||
-               d.Contains("SteamDeck", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsJoyConDevice(string? device)
-    {
-        var d = (device ?? "").ToLowerInvariant();
-        return d.Contains("joy-con", StringComparison.Ordinal) ||
-               d.Contains("joycon", StringComparison.Ordinal) ||
-               d.Contains("combined", StringComparison.Ordinal);
-    }
 
     private static void EnsureDsu(DeckClient client, string path)
     {

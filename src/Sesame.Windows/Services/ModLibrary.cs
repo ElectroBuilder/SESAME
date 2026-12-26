@@ -232,6 +232,12 @@ public sealed class ModLibrary
     public static PackOwnershipKind EffectiveOwnership(ModRecord? record)
     {
         if (record is null) return PackOwnershipKind.Unknown;
+        // Older versions could label an emulator save directory as an isolated mod.
+        // Never allow a toggle or directory deletion against a shared save location.
+        if (record.OwnershipKind != PackOwnershipKind.ExactFiles &&
+            (string.Equals(record.Kind, "Save", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(record.Kind, "Saves", StringComparison.OrdinalIgnoreCase)))
+            return PackOwnershipKind.Unknown;
         if (record.OwnershipKind != PackOwnershipKind.Unknown) return record.OwnershipKind;
 
         // Backward compatibility for an old, individually-owned Switch folder. Never infer
@@ -264,26 +270,22 @@ public sealed class ModLibrary
 
     public void DeleteLocalFiles(PackHit hit)
     {
-        var rec = Find(hit);
-        TryDeleteFile(rec?.LocalFile);
-        TryDeleteFile(hit.LocalFile);
-        try
+        // A patch may have been picked from the user's own files. Only remove downloads
+        // inside this pack's cache, and leave shared cache folders intact.
+        var record = Find(hit);
+        var dir = CacheDir(hit);
+        if (File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint)) return;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var path in new[] { record?.LocalFile, hit.LocalFile }.OfType<string>())
         {
-            var dir = CacheDir(hit);
-            if (Directory.Exists(dir))
-                Directory.Delete(dir, true);
+            if (!File.Exists(path) || !string.Equals(Path.GetDirectoryName(Path.GetFullPath(path)), dir, comparison))
+                continue;
+            if (Items.Any(other => !ReferenceEquals(other, record) && string.Equals(other.LocalFile, path, comparison)))
+                continue;
+            File.Delete(path);
         }
-        catch
-        {
-            // cache opruimen is optioneel
-        }
-    }
-
-    private static void TryDeleteFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        try { File.Delete(path); }
-        catch { /* lokaal bestand kan in gebruik zijn */ }
+        try { Directory.Delete(dir, recursive: false); }
+        catch (IOException) { /* Another download or extracted files still use this directory. */ }
     }
 
     public void MarkInstalledFolders(IEnumerable<PackHit> hits, string? titleId, IReadOnlyList<string> folders)

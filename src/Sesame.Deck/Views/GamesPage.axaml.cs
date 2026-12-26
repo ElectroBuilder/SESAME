@@ -16,6 +16,10 @@ public partial class GamesPage : UserControl
     public event Action<string?>? ManualRemoved;
     public event Action<string>? OpenFolder;
     public event Action<StoreGame?>? SearchPacks;
+    public event Func<GameEntry?, Task>? InstallMod, PatchRom, TranslateDutch;
+    private void Mod_Click(object? sender, RoutedEventArgs e) => _ = InstallMod?.Invoke(GameList.SelectedItem as GameEntry);
+    private void Patch_Click(object? sender, RoutedEventArgs e) => _ = PatchRom?.Invoke(GameList.SelectedItem as GameEntry);
+    private void Dutch_Click(object? sender, RoutedEventArgs e) => _ = TranslateDutch?.Invoke(GameList.SelectedItem as GameEntry);
     public event Action<string>? StatusChanged;
     public IReadOnlyList<GameEntry> Items => _games;
 
@@ -23,16 +27,20 @@ public partial class GamesPage : UserControl
     {
         InitializeComponent();
         GameList.ItemsSource = _games;
+        GameSearch.TextChanged += (_, _) => FilterRows();
+        GameList.SelectionChanged += (_, _) => UpdateGameActions();
+        UpdateGameActions();
     }
 
     public void OnConnected() => AddManuals();
 
     private async void Scan_Click(object? sender, RoutedEventArgs e) => await ScanAsync();
 
-    public async Task ScanAsync(bool overlay = true)
+    public async Task ScanAsync(bool overlay = true, IReadOnlyList<RomFileHit>? snapshot = null)
     {
         var session = DeckSession.Current;
         if (!session.Connected || _busy) return;
+        var key = session.Client.ActiveProfile?.Id;
         _busy = true;
         if (overlay)
         {
@@ -42,11 +50,13 @@ public partial class GamesPage : UserControl
         }
         try
         {
-            var found = await Task.Run(() => session.Library.Scan(session.Client, session.Catalog));
+            var (found, mods) = await Task.Run(() => session.Library.ScanWithMods(session.Client, session.Catalog, snapshot));
+            if (!session.Connected || session.Client.ActiveProfile?.Id != key) return;
             _games.Clear();
             foreach (var game in found)
                 _games.Add(game);
             AddManuals();
+            ModsScanned?.Invoke(mods);
             HintText.Text = $"{_games.Count} games.";
             StatusChanged?.Invoke($"Games: {_games.Count}");
         }
@@ -70,7 +80,12 @@ public partial class GamesPage : UserControl
             if (_games.All(g => !string.Equals(g.RomPath, entry.RomPath, StringComparison.OrdinalIgnoreCase)))
                 _games.Add(entry);
         }
+        FilterRows();
+        GamesChanged?.Invoke();
     }
+
+    public event Action? GamesChanged;
+    public event Action<IReadOnlyDictionary<string, IReadOnlyList<string>>>? ModsScanned;
 
     private async void Add_Click(object? sender, RoutedEventArgs e)
     {
@@ -80,7 +95,9 @@ public partial class GamesPage : UserControl
         if (await dlg.ShowDialog<bool>(owner) != true) return;
         ManualShortcutStore.Upsert(dlg.Result);
         var entry = ManualShortcutStore.ToLibraryEntry(dlg.Result);
+        GameSearch.Text = "";
         _games.Add(entry);
+        GamesChanged?.Invoke();
         ManualChanged?.Invoke(ManualShortcutStore.ToGame(dlg.Result));
         HintText.Text = entry.DisplayName + " added. It stays until you remove it.";
     }
@@ -94,6 +111,8 @@ public partial class GamesPage : UserControl
             ManualRemoved?.Invoke(game.ManualId);
         }
         _games.Remove(game);
+        FilterRows();
+        GamesChanged?.Invoke();
     }
 
     private void OpenRom_Click(object? sender, RoutedEventArgs e)
@@ -125,5 +144,36 @@ public partial class GamesPage : UserControl
     {
         var game = GameList.SelectedItem as GameEntry;
         SearchPacks?.Invoke(game?.Identity);
+    }
+
+    private void FilterRows()
+    {
+        var selected = GameList.SelectedItem;
+        GameList.ItemsSource = string.IsNullOrWhiteSpace(GameSearch.Text) ? _games :
+            _games.Where(row => LibraryManager.Matches(row, GameSearch.Text)).ToList();
+        if (selected is not null && GameList.Items.Contains(selected)) GameList.SelectedItem = selected;
+    }
+
+    public void Clear()
+    {
+        GameSearch.Text = "";
+        _games.Clear();
+        FilterRows();
+        HintText.Text = "Connect to the Deck first.";
+    }
+
+    private void ClearGameSearch_Click(object? sender, RoutedEventArgs e) => GameSearch.Text = "";
+
+    private void UpdateGameActions()
+    {
+        var game = GameList.SelectedItem as GameEntry;
+        ModButton.IsEnabled = game != null && SwitchModLayout.ValidProgramId(game.TitleId) && SwitchModLayout.IsSwitch(game.System);
+        PatchButton.IsEnabled = !string.IsNullOrEmpty(game?.RomPath);
+        DutchButton.IsEnabled = game != null && LanguagePatcher.Supports(game);
+        RemoveGame.IsEnabled = game?.IsManual == true;
+        GameFolder.IsEnabled = !string.IsNullOrEmpty(game?.RomPath);
+        GameMods.IsEnabled = !string.IsNullOrEmpty(game?.ModPath);
+        GameTextures.IsEnabled = !string.IsNullOrEmpty(game?.TexturePath);
+        GameSaves.IsEnabled = !string.IsNullOrEmpty(game?.SavePath);
     }
 }

@@ -15,26 +15,18 @@ namespace Sesame;
 public partial class StoreView : UserControl
 {
     private readonly PackStore _store = new();
-    private readonly ModLibrary _mods = new();
     private readonly ObservableCollection<PackHit> _hits = new();
     private readonly ListCollectionView _hitView;
-    private readonly ObservableCollection<StoreGame> _games = new() { StoreGame.All };
     private readonly ObservableCollection<ImageSource> _shots = new();
-    private readonly Dictionary<string, IReadOnlyList<string>> _installedFolders = new(StringComparer.OrdinalIgnoreCase);
-    private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _infoCts;
     private CancellationTokenSource? _shotCts;
     private StoreGameInfo? _gameInfo;
     private PackHit? _detailHit;
-    private StoreSort _sort = StoreSort.Popular;
-    private string _sortProperty = nameof(PackHit.LikeCount);
-    private ListSortDirection _sortDir = ListSortDirection.Descending;
 
     public event Action<PackHit>? InstallRequested;
     public event Action<PackHit>? DeleteRequested;
     public event Action<PackHit, bool>? ToggleRequested;
     public Func<PackHit, string?>? TargetResolver { get; set; }
-    public StoreGame SelectedStoreGame => GameBox.SelectedItem as StoreGame ?? StoreGame.All;
     public ModLibrary Mods => _mods;
 
     public StoreView()
@@ -46,343 +38,170 @@ public partial class StoreView : UserControl
         _hitView.IsLiveFiltering = true;
         ResultList.ItemsSource = _hitView;
         ShotList.ItemsSource = _shots;
-        GameBox.ItemsSource = _games;
-        GameBox.SelectedIndex = 0;
-        SortBox.ItemsSource = StoreSort.All;
-        SortBox.SelectedItem = StoreSort.Popular;
-        _mods.Load();
         _hitView.Filter = HitPassesFilter;
-        ListColumns.Attach(ResultList, _hitView, sort: false,
-            properties: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["Added"] = nameof(PackHit.AddedUtc),
-                ["Updated"] = nameof(PackHit.UpdatedUtc),
-                ["Size"] = nameof(PackHit.Size),
-                ["Status"] = nameof(PackHit.StatusText)
-            });
-        ApplySort();
+        InitFilters();
     }
 
-    public void RefreshLocalState(IReadOnlyDictionary<string, IReadOnlyList<string>>? installedByTitleId = null)
+    private readonly StoreWorkspace _workspace = new();
+    private ModLibrary _mods => _workspace.Mods;
+    private readonly List<StoreGame> _games = [StoreGame.All];
+    private bool _changing;
+    private StoreSort _sort => SortBox.SelectedItem as StoreSort ?? StoreSort.Popular;
+    public StoreGame SelectedStoreGame => GameBox.SelectedItem as StoreGame ?? StoreGame.All;
+
+    public event Action? ScanRequested;
+
+    private void InitFilters()
     {
-        if (installedByTitleId is not null)
+        GameBox.ItemsSource = _games;
+        KindBox.ItemsSource = new[] { "All types", "Mods", "ROM hacks", "Texture packs", "Saves" };
+        SourceBox.ItemsSource = new[] { "All sources", "GameBanana", "Emulation King", "HD Packs List", "GBAtemp", "Internet Archive" };
+        StatusFilterBox.ItemsSource = new[] { "Any status", "Downloaded", "Installed", "In progress" };
+        SortBox.ItemsSource = StoreSort.All;
+        KindBox.SelectedIndex = SourceBox.SelectedIndex = StatusFilterBox.SelectedIndex = SortBox.SelectedIndex = GameBox.SelectedIndex = 0;
+        ScanButton.Click += (_, _) => ScanRequested?.Invoke();
+        GameFinder.TextChanged += (_, _) => FilterGames();
+        FilterGames();
+        GameBox.SelectionChanged += (_, _) =>
         {
-            _installedFolders.Clear();
-            foreach (var (id, folders) in installedByTitleId)
-                _installedFolders[id] = folders;
-        }
-        ApplyLocalState();
-        ApplyViewFilter();
+            if (_changing) return;
+            QueryBox.Text = "";
+            _ = SearchAsync();
+        };
+        KindBox.SelectionChanged += (_, _) => { if (!_changing) _ = SearchAsync(); };
+        SourceBox.SelectionChanged += (_, _) => { if (!_changing) _ = SearchAsync(); };
+        StatusFilterBox.SelectionChanged += (_, _) => { if (!_changing) ApplyViewFilter(); };
+        SortBox.SelectionChanged += (_, _) => { if (!_changing) _ = SearchAsync(); };
+        _workspace.Changed += UpdateSearch;
+        _workspace.ResultsChanged += ShowRows;
+        _ = SearchAsync();
     }
 
     public void SetGames(IEnumerable<StoreGame> catalogGames, IEnumerable<StoreGame>? libraryGames = null)
     {
-        var selected = GameBox.SelectedItem as StoreGame;
-        var catalog = catalogGames.Where(g => !g.IsAll).ToList();
-        var merged = new List<StoreGame> { StoreGame.All };
-        foreach (var game in (libraryGames ?? []).Where(g => !g.IsAll))
-        {
-            var item = game.Clone();
-            var known = catalog.FirstOrDefault(c => c.SameIdentity(item) || Namesake(c, item));
-            if (known is not null)
-                item.MergeFrom(known);
-            var existing = merged.FirstOrDefault(g => !g.IsAll && (g.SameIdentity(item) || Namesake(g, item)));
-            if (existing is null)
-                merged.Add(item);
-            else
-                existing.MergeFrom(item);
-        }
-
-        merged.Sort((a, b) =>
-        {
-            if (a.IsAll) return -1;
-            if (b.IsAll) return 1;
-            var sys = string.Compare(a.System, b.System, StringComparison.OrdinalIgnoreCase);
-            return sys != 0 ? sys : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
-        });
-
+        var selected = SelectedStoreGame;
+        _changing = true;
+        GameBox.ItemsSource = null;
         _games.Clear();
-        foreach (var game in merged) _games.Add(game);
-        GameBox.SelectedItem = selected is null
-            ? _games[0]
-            : _games.FirstOrDefault(g => g.SameIdentity(selected) || Namesake(g, selected)) ?? _games[0];
+        _games.AddRange(StoreBrowser.Games(catalogGames, libraryGames));
+        GameBox.ItemsSource = _games;
+        FilterGames();
+        GameBox.SelectedItem = _games.FirstOrDefault(g => StoreBrowser.SameGame(g, selected)) ?? _games[0];
+        _changing = false;
+        if (!StoreBrowser.SameGame(selected, SelectedStoreGame)) _ = SearchAsync();
+    }
+
+    private void FilterGames()
+    {
+        var games = StoreBrowser.FindGames(_games, GameFinder.Text).ToList();
+        GameChoices.ItemsSource = games;
+        NoGames.Text = _games.Count == 1 ? "Scan your library to see games here." : "No games found";
+        NoGames.Visibility = games.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void QuickGame_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: StoreGame game }) return;
+        _changing = true;
+        GameBox.SelectedItem = game;
+        QueryBox.Text = "";
+        StatusFilterBox.SelectedIndex = 0;
+        _changing = false;
+        _ = SearchAsync();
     }
 
     public void Prefill(StoreGame? game, string query = "", string? kind = null)
     {
+        _changing = true;
         if (game is { IsAll: false })
         {
-            var match = _games.FirstOrDefault(g => !g.IsAll && (g.SameIdentity(game) || Namesake(g, game)));
-            if (match is null)
+            var match = _games.FirstOrDefault(g => StoreBrowser.SameGame(g, game));
+            if (match == null)
             {
-                _games.Add(game.Clone());
-                match = _games[^1];
+                GameBox.ItemsSource = null;
+                _games.Add(match = game.Clone());
+                GameBox.ItemsSource = _games;
             }
-            else
-            {
-                match.MergeFrom(game);
-            }
+            else match.MergeFrom(game);
             GameBox.SelectedItem = match;
-            QueryBox.Text = string.IsNullOrWhiteSpace(query) ||
-                            query.Contains(game.Name, StringComparison.OrdinalIgnoreCase)
-                ? ""
-                : query;
+            QueryBox.Text = query.Contains(game.Name, StringComparison.OrdinalIgnoreCase) ? "" : query;
         }
-        else
+        else { GameBox.SelectedIndex = 0; QueryBox.Text = query; }
+        StatusFilterBox.SelectedIndex = SourceBox.SelectedIndex = KindBox.SelectedIndex = 0;
+        if (!string.IsNullOrEmpty(kind))
         {
-            QueryBox.Text = query;
+            KindBox.SelectedItem = kind.Replace("ROM-hacks", "ROM hacks");
+            if (KindBox.SelectedIndex < 0) KindBox.SelectedIndex = 0;
         }
-
-        if (!string.IsNullOrWhiteSpace(kind))
-            SelectCombo(KindBox, kind);
+        _changing = false;
         _ = SearchAsync();
     }
 
-    private static bool Namesake(StoreGame a, StoreGame b) =>
-        !a.IsAll && !b.IsAll &&
-        a.SameVariant(b) &&
-        a.MatchesSystem(b.System) &&
-        a.MatchesTitle(StoreGame.StripVariant(b.Name)) &&
-        b.MatchesTitle(StoreGame.StripVariant(a.Name));
-
-    private static void SelectCombo(ComboBox box, string content)
+    private void Reset(bool local)
     {
-        foreach (var item in box.Items.OfType<ComboBoxItem>())
-        {
-            if (string.Equals(item.Content?.ToString(), content, StringComparison.OrdinalIgnoreCase))
-            {
-                box.SelectedItem = item;
-                return;
-            }
-        }
+        _changing = true;
+        QueryBox.Text = "";
+        GameFinder.Text = "";
+        GameBox.SelectedIndex = KindBox.SelectedIndex = SortBox.SelectedIndex = SourceBox.SelectedIndex = 0;
+        StatusFilterBox.SelectedIndex = local ? 1 : 0;
+        _changing = false;
+        _ = SearchAsync();
     }
 
-    private void Game_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!IsLoaded) return;
-        var game = GameBox.SelectedItem as StoreGame ?? StoreGame.All;
-        _ = LoadGameInfoAsync(game);
-        var safety = DiscInstallHint(game);
-        if (safety.Length > 0) HintText.Text = safety;
-        if (!game.IsAll)
-            _ = SearchAsync(forceRefresh: false);
-    }
+    private void MyPacks_Click(object sender, RoutedEventArgs e) => Reset(true);
+    private void Clear_Click(object sender, RoutedEventArgs e) => Reset(false);
+    private async void More_Click(object sender, RoutedEventArgs e) => await _workspace.MoreAsync();
 
     private void Query_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
-        {
-            e.Handled = true;
-            _ = SearchAsync(forceRefresh: false);
-        }
+        if (e.Key == Key.Enter) { e.Handled = true; _ = SearchAsync(); }
+        if (e.Key == Key.Escape) { e.Handled = true; Reset(false); }
     }
 
-    private void Search_Click(object sender, RoutedEventArgs e) => _ = SearchAsync(forceRefresh: true);
-
-    private static readonly TimeSpan CacheFreshFor = TimeSpan.FromHours(12);
-
-    private async Task SearchAsync(bool forceRefresh = false)
+    private void Search_Click(object sender, RoutedEventArgs e)
     {
-        var query = QueryBox.Text.Trim();
-        var game = GameBox.SelectedItem as StoreGame ?? StoreGame.All;
-        if (query.Length < 2 && game.IsAll)
-        {
-            if (StatusFilter() != "Any status")
-            {
-                _hits.Clear();
-                MergeLibraryHits(game);
-                ApplyLocalState();
-                HintText.Text = $"{_hits.Count} lokale mods · {StatusFilter().ToLowerInvariant()}";
-                if (_hits.Count > 0) ResultList.SelectedIndex = 0;
-                return;
-            }
-            HintText.Text = "Pick a game or type at least 2 characters.";
-            return;
-        }
+        if (_workspace.Searching) _workspace.Stop();
+        else _ = SearchAsync(true);
+    }
 
-        _searchCts?.Cancel();
-        _searchCts = new CancellationTokenSource();
-        var ct = _searchCts.Token;
-        var source = (SourceBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All sources";
-        var kind = (KindBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "All";
-        HintText.Text = "Searching… " + game.IdentityText;
-        _hits.Clear();
-        ClearDetail();
+    private Task SearchAsync(bool refresh = false)
+    {
+        var game = SelectedStoreGame;
+        var kind = KindBox.SelectedIndex <= 0 ? "All" : KindBox.SelectedItem?.ToString() ?? "All";
+        var query = new StoreQuery(game, QueryBox.Text?.Trim() ?? "", SourceBox.SelectedItem?.ToString() ?? "All sources", kind, _sort);
         _ = LoadGameInfoAsync(game);
-
-        var cacheKey = StoreResultCache.Key(game, query, kind, source, _sort.Tag);
-        var cached = StoreResultCache.TryLoad(cacheKey);
-        if (cached is not null)
-        {
-            var loaded = cached.Hits.Select(StoreResultCache.ToHit).ToList();
-            foreach (var hit in loaded)
-                _hits.Add(hit);
-            MergeLibraryHits(game);
-            ApplyLocalState();
-            HintText.Text = CacheStatus(cached, game.IdentityText);
-            if (_hits.Count > 0)
-                ResultList.SelectedIndex = 0;
-            _ = PrefetchThumbsAsync(_hits.ToList(), ct);
-            _ = PrefetchDetailsAsync(loaded, cacheKey, game, cached.HasMore, ct);
-            if (!forceRefresh && cached.IsFresh(CacheFreshFor))
-                return;
-            if (!forceRefresh && cached.IsComplete)
-            {
-                HintText.Text = CacheStatus(cached, game.IdentityText) + " · stil bijwerken…";
-                _ = RefreshCacheQuietAsync(cacheKey, query, source, kind, game, cached, ct);
-                return;
-            }
-        }
-
-        try
-        {
-            await LoadLiveAsync(cacheKey, query, source, kind, game, cached, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            // nieuwere zoekopdracht
-        }
-        catch (Exception ex)
-        {
-            if (_hits.Count > 0)
-                HintText.Text = $"{_hits.Count} results from cache (refresh failed)";
-            else
-            {
-                ClearDetail();
-                HintText.Text = "Search failed: " + ex.Message;
-            }
-        }
+        return _workspace.StartAsync(query, refresh);
     }
 
-    private static string CacheStatus(CachedStoreSearch cached, string identity)
+    private void UpdateSearch()
     {
-        var age = cached.Age;
-        var when = age.TotalMinutes < 2 ? "zojuist"
-            : age.TotalHours < 1 ? $"{(int)age.TotalMinutes} min geleden"
-            : age.TotalHours < 24 ? $"{(int)age.TotalHours} uur geleden"
-            : $"{(int)age.TotalDays} d geleden";
-        return $"{cached.Hits.Count} resultaten uit cache · {identity} · {when}";
+        var count = _hitView.Count;
+        QuickGames.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DetailPane.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        SearchButton.Content = _workspace.Searching ? "Stop" : "Search";
+        MoreButton.Visibility = _workspace.HasMore ? Visibility.Visible : Visibility.Collapsed;
+        EmptyResults.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyTitle.Text = _workspace.Searching ? "Searching…" :
+            StatusFilterBox.SelectedIndex > 0 ? "No packs with this status" :
+            _workspace.CurrentText.Length > 1 || !SelectedStoreGame.IsAll ? "No matching packs" : "Find packs for your library";
+        HintText.Text = $"{count} packs   ·   {_workspace.Message}";
     }
 
-    private async Task RefreshCacheQuietAsync(string cacheKey, string query, string source, string kind,
-        StoreGame game, CachedStoreSearch cached, CancellationToken ct)
+    private void ShowRows()
     {
-        try
-        {
-            var previous = _hits.ToList();
-            var first = await _store.SearchAsync(query, source, kind, game, _sort, ct);
-            if (ct.IsCancellationRequested) return;
-            var old = previous
-                .GroupBy(StoreResultCache.HitKey, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-            var changed = first.Any(hit =>
-            {
-                var key = StoreResultCache.HitKey(hit);
-                if (!old.TryGetValue(key, out var known)) return true;
-                return !string.Equals(known.Version, hit.Version, StringComparison.OrdinalIgnoreCase) ||
-                       known.UpdatedUtc != hit.UpdatedUtc;
-            });
-            if (!changed)
-            {
-                StoreResultCache.Save(cacheKey, previous, false, game.IdentityText);
-                HintText.Text = CacheStatus(StoreResultCache.TryLoad(cacheKey) ?? cached, game.IdentityText);
-                return;
-            }
-
-            await LoadLiveAsync(cacheKey, query, source, kind, game, cached, ct, seed: first);
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch
-        {
-            HintText.Text = CacheStatus(cached, game.IdentityText);
-        }
-    }
-
-    private async Task LoadLiveAsync(string cacheKey, string query, string source, string kind,
-        StoreGame game, CachedStoreSearch? cached, CancellationToken ct, IReadOnlyList<PackHit>? seed = null)
-    {
-        var previous = _hits.ToList();
-        var live = new List<PackHit>();
-        if (seed is { Count: > 0 })
-        {
-            live.AddRange(seed);
-            MergeHits(seed, replaceMissing: false);
-        }
-        else
-        {
-            var first = await _store.SearchAsync(query, source, kind, game, _sort, ct);
-            live.AddRange(first);
-            MergeHits(first, replaceMissing: false);
-            _ = PrefetchThumbsAsync(first, ct);
-        }
-
-        if (_hits.Count > 0 && ResultList.SelectedIndex < 0)
-            ResultList.SelectedIndex = 0;
-        if (cached is null)
-            HintText.Text = live.Count + " resultaten · rest op de achtergrond laden…";
-
-        while (_store.HasMore && !ct.IsCancellationRequested)
-        {
-            var extra = await _store.SearchMoreAsync(ct);
-            if (extra.Count == 0) break;
-            live.AddRange(extra);
-            MergeHits(extra, replaceMissing: false);
-            if (cached is null)
-                HintText.Text = $"{_hits.Count} resultaten · verder laden…";
-            StoreResultCache.Save(cacheKey, DistinctHits(live), true, game.IdentityText);
-            _ = PrefetchThumbsAsync(extra, ct);
-        }
-
-        var complete = DistinctHits(live);
-        ReplaceHits(complete);
-        MergeLibraryHits(game);
+        var rows = _workspace.Rows().ToList();
+        ReplaceHits(rows);
         ApplyLocalState();
-        StoreResultCache.Save(cacheKey, complete, false, game.IdentityText);
-        HintText.Text = AppendDiscHint(
-            BuildSearchStatus(_hits.Count, game, previous, complete, cached is not null, _sort.Label), game);
-        if (_hits.Count > 0 && ResultList.SelectedIndex < 0)
-            ResultList.SelectedIndex = 0;
-        else if (_hits.Count == 0)
-            ClearDetail();
-        _ = PrefetchDetailsAsync(complete, cacheKey, game, false, ct);
-    }
-
-    private static string BuildSearchStatus(int count, StoreGame game, IReadOnlyList<PackHit> previous,
-        IReadOnlyList<PackHit> next, bool hadCache, string sortLabel)
-    {
-        var identity = game.IdentityText;
-        if (count == 0)
-            return $"No results for {identity}.";
-        if (!hadCache || previous.Count == 0)
-            return $"{count} resultaten · {identity} · {sortLabel}";
-        var (added, updated, removed) = StoreResultCache.Diff(previous, next);
-        var changes = added + updated + removed;
-        if (changes == 0)
-            return $"{count} resultaten · bijgewerkt · {identity} · {sortLabel}";
-        if (updated > 0 && added == 0 && removed == 0)
-            return $"{count} results · {updated} update{(updated == 1 ? "" : "s")} found · {sortLabel}";
-        return $"{count} resultaten · bijgewerkt (+{added} / ~{updated} / -{removed}) · {sortLabel}";
-    }
-
-    private static string DiscInstallHint(StoreGame game) =>
-        DiscPackRouting.IsDiscSystem(game.System)
-            ? "Close the emulator before install. Unknown IDs/layouts are staged (not active); saves require a format-specific importer."
-            : "";
-
-    private static string AppendDiscHint(string status, StoreGame game)
-    {
-        var hint = DiscInstallHint(game);
-        return hint.Length == 0 ? status : status + " · " + hint;
+        _ = PrefetchThumbsAsync(rows, _workspace.Token);
     }
 
     private async Task LoadGameInfoAsync(StoreGame game)
     {
         _infoCts?.Cancel();
+        _gameInfo = null;
         _infoCts = new CancellationTokenSource();
         var ct = _infoCts.Token;
-        if (game.IsAll)
+        if (game.IsAll || SourceBox.SelectedIndex > 1)
         {
             GameHeader.Visibility = Visibility.Collapsed;
             return;
@@ -391,7 +210,7 @@ public partial class StoreView : UserControl
         GameHeader.Visibility = Visibility.Visible;
         GameTitle.Text = game.Name;
         GameMeta.Text = game.IdentityText;
-        GameDesc.Text = "Game-info laden…";
+        GameDesc.Text = "Loading game details…";
         GameCover.Source = null;
         try
         {
@@ -413,7 +232,7 @@ public partial class StoreView : UserControl
         }
         catch
         {
-            GameDesc.Text = game.IdentityText;
+            if (!ct.IsCancellationRequested) GameDesc.Text = game.IdentityText;
         }
     }
 
@@ -483,169 +302,23 @@ public partial class StoreView : UserControl
         dest.GameName = string.IsNullOrWhiteSpace(src.GameName) ? dest.GameName : src.GameName;
     }
 
-    private void MergeLibraryHits(StoreGame game)
-    {
-        var known = _hits
-            .Select(StoreResultCache.HitKey)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var rec in _mods.ForGame(game))
-        {
-            var hit = _mods.ToHit(rec);
-            var key = StoreResultCache.HitKey(hit);
-            if (known.Contains(key)) continue;
-            _hits.Add(hit);
-            known.Add(key);
-        }
-        ApplyViewFilter();
-    }
-
-    private void ApplyLocalState()
-    {
-        foreach (var hit in _hits)
-        {
-            if (hit.IsBusy || hit.IsQueued) continue;
-            if (TargetResolver is not null)
-                hit.TargetPath = TargetResolver(hit);
-            _mods.Apply(hit);
-        }
-
-        var game = SelectedStoreGame;
-        var titleId = game.TitleId;
-        if (!string.IsNullOrEmpty(titleId) && _installedFolders.TryGetValue(titleId, out var folders))
-            _mods.MarkInstalledFolders(_hits, titleId, folders);
-        else if (game.IsAll)
-        {
-            foreach (var (id, found) in _installedFolders)
-                _mods.MarkInstalledFolders(_hits, id, found);
-        }
-        ApplyViewFilter();
-    }
-
-    private void StatusFilter_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!IsLoaded) return;
-        ApplyViewFilter();
-        if (_hits.Count == 0 && StatusFilter() != "Any status")
-            _ = SearchAsync();
-    }
-
-    private string StatusFilter() =>
-        (StatusFilterBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Any status";
-
-    private bool HitPassesFilter(object obj)
-    {
-        if (obj is not PackHit hit) return false;
-        var statusOk = StatusFilter() switch
-        {
-            "Downloaded" => hit.IsDownloaded || hit.IsInstalled,
-            "Installed" => hit.IsInstalled,
-            _ => true
-        };
-        if (!statusOk) return false;
-        if (_sort.ThisWeek && !hit.IsInstalled && !hit.IsDownloaded && !hit.IsQueued && !hit.IsBusy
-            && !IsThisWeek(hit))
-            return false;
-        return true;
-    }
-
-    private static bool IsThisWeek(PackHit hit)
-    {
-        var since = DateTime.UtcNow.AddDays(-7);
-        return (hit.AddedUtc is DateTime added && added >= since)
-               || (hit.UpdatedUtc is DateTime updated && updated >= since);
-    }
+    private bool HitPassesFilter(object obj) => obj is PackHit hit &&
+        StoreBrowser.Status(hit, StatusFilterBox.SelectedIndex) && (!_sort.ThisWeek || StoreBrowser.Recent(hit));
 
     private void ApplyViewFilter()
-    {
-        _hitView.Refresh();
-    }
-
-    private static List<PackHit> DistinctHits(IEnumerable<PackHit> hits) =>
-        hits.GroupBy(StoreResultCache.HitKey, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.Last())
-            .ToList();
-
-    private void Sort_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (!IsLoaded) return;
-        var next = SortBox.SelectedItem as StoreSort ?? StoreSort.Popular;
-        var apiChanged = next.UsesApi != _sort.UsesApi
-                         || next.ApiSort != _sort.ApiSort
-                         || next.FeaturedOnly != _sort.FeaturedOnly
-                         || next.ThisWeek != _sort.ThisWeek;
-        _sort = next;
-        _sortProperty = next.ClientProperty;
-        _sortDir = next.Direction;
-        ApplySort();
-        if (apiChanged)
-            _ = SearchAsync();
-        else
-            ApplyViewFilter();
-    }
-
-    private void SortHeader_Click(object sender, RoutedEventArgs e)
-    {
-        if (e.OriginalSource is TextBox) return;
-        var header = HeaderOf(e.OriginalSource as DependencyObject);
-        if (header?.Column is null) return;
-        var key = ListColumns.TryInfo(header.Column, out var title, out var property)
-            ? title
-            : header.Column.Header as string;
-        if (string.IsNullOrEmpty(key) && property.Length > 0) key = property;
-        var mapped = StoreSort.FromHeader(key);
-        if (mapped is not null)
-        {
-            SortBox.SelectedItem = mapped;
-            return;
-        }
-
-        var prop = key switch
-        {
-            nameof(PackHit.Kind) or "Kind" => nameof(PackHit.Kind),
-            nameof(PackHit.Source) or "Source" => nameof(PackHit.Source),
-            _ => nameof(PackHit.Title)
-        };
-        if (prop == _sortProperty)
-        {
-            _sortDir = _sortDir == ListSortDirection.Ascending
-                ? ListSortDirection.Descending
-                : ListSortDirection.Ascending;
-        }
-        else
-        {
-            _sortProperty = prop;
-            _sortDir = ListSortDirection.Ascending;
-        }
-        ApplySort();
-    }
-
-    private static GridViewColumnHeader? HeaderOf(DependencyObject? node)
-    {
-        while (node is not null)
-        {
-            if (node is GridViewColumnHeader header) return header;
-            node = VisualTreeHelper.GetParent(node);
-        }
-
-        return null;
-    }
-
-    private void ApplySort()
     {
         using (_hitView.DeferRefresh())
         {
             _hitView.SortDescriptions.Clear();
-            _hitView.SortDescriptions.Add(new SortDescription(
-                nameof(PackHit.PinRank), ListSortDirection.Descending));
-            if (_sort.UsesApi && !_sort.ThisWeek)
-                _hitView.SortDescriptions.Add(new SortDescription(
-                    nameof(PackHit.SearchRank), ListSortDirection.Ascending));
-            else
-                _hitView.SortDescriptions.Add(new SortDescription(_sortProperty, _sortDir));
-            if (_sortProperty != nameof(PackHit.Title))
-                _hitView.SortDescriptions.Add(new SortDescription(
-                    nameof(PackHit.Title), ListSortDirection.Ascending));
+            _hitView.SortDescriptions.Add(new SortDescription(nameof(PackHit.PinRank), ListSortDirection.Descending));
+            _hitView.SortDescriptions.Add(_sort.UsesApi && !_sort.ThisWeek
+                ? new SortDescription(nameof(PackHit.SearchRank), ListSortDirection.Ascending)
+                : new SortDescription(_sort.ClientProperty, _sort.Direction));
         }
+        _hitView.Refresh();
+        if (_hitView.Count > 0 && ResultList.SelectedIndex < 0) ResultList.SelectedIndex = 0;
+        if (_hitView.Count == 0) ClearDetail();
+        UpdateSearch();
     }
 
     private async Task PrefetchThumbsAsync(IReadOnlyList<PackHit> hits, CancellationToken ct)
@@ -666,41 +339,9 @@ public partial class StoreView : UserControl
         }
     }
 
-    private async Task PrefetchDetailsAsync(IReadOnlyList<PackHit> hits, string cacheKey, StoreGame game,
-        bool hasMore, CancellationToken ct)
-    {
-        try
-        {
-            var need = hits.Where(h =>
-                    h.Size <= 0 || h.ScreenshotUrls.Count == 0 || string.IsNullOrWhiteSpace(h.ImageUrl))
-                .Take(40)
-                .ToList();
-            if (need.Count == 0) return;
-            await Parallel.ForEachAsync(need,
-                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
-                async (hit, token) =>
-                {
-                    try { await _store.FillHitDetailsAsync(hit, token); }
-                    catch (OperationCanceledException) { throw; }
-                    catch { /* grootte/screenshots zijn optioneel */ }
-                });
-            if (ct.IsCancellationRequested) return;
-            StoreResultCache.Save(cacheKey, DistinctHits(hits), hasMore, game.IdentityText);
-            if (_detailHit is PackHit selected)
-                await Dispatcher.InvokeAsync(() =>
-                {
-                    if (ReferenceEquals(_detailHit, selected))
-                        BindDetailMeta(selected);
-                });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-    }
-
     private void Result_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (!IsLoaded || _hits.Count == 0 || _searchCts is null) return;
+        if (!IsLoaded || _hits.Count == 0 || _workspace.Token.IsCancellationRequested) return;
         var visible = new List<PackHit>();
         for (var i = 0; i < ResultList.Items.Count && visible.Count < 16; i++)
         {
@@ -710,7 +351,7 @@ public partial class StoreView : UserControl
                 visible.Add(hit);
         }
         if (visible.Count > 0)
-            _ = PrefetchThumbsAsync(visible, _searchCts.Token);
+            _ = PrefetchThumbsAsync(visible, _workspace.Token);
     }
 
     private async void Result_Changed(object sender, SelectionChangedEventArgs e)
@@ -725,6 +366,7 @@ public partial class StoreView : UserControl
         BindDetailMeta(hit);
         ShowRomHackDetail(hit);
         UpdateDetailStatus(hit);
+        UpdateDetailActions(hit);
         _ = InspectSelectedAsync(hit);
         await LoadScreenshotsAsync(hit);
     }
@@ -737,9 +379,9 @@ public partial class StoreView : UserControl
         if (hit.LikeCount > 0) dates.Add(hit.LikeCount + " likes");
         if (hit.DownloadCount > 0) dates.Add(hit.DownloadCount + " downloads");
         if (hit.ViewCount > 0) dates.Add(hit.ViewCount + " views");
-        if (hit.WasFeatured) dates.Add("uitgelicht");
-        if (!string.IsNullOrEmpty(hit.AddedText)) dates.Add("toegevoegd " + hit.AddedText);
-        if (!string.IsNullOrEmpty(hit.UpdatedText)) dates.Add("bijgewerkt " + hit.UpdatedText);
+        if (hit.WasFeatured) dates.Add("featured");
+        if (!string.IsNullOrEmpty(hit.AddedText)) dates.Add("added " + hit.AddedText);
+        if (!string.IsNullOrEmpty(hit.UpdatedText)) dates.Add("updated " + hit.UpdatedText);
         var meta = string.IsNullOrWhiteSpace(hit.GameLabel)
             ? hit.CardMeta
             : hit.GameLabel + " · " + hit.CardMeta;
@@ -757,6 +399,7 @@ public partial class StoreView : UserControl
         PreviewImage.Source = (hit.Preview as ImageSource) ?? (hit.Thumbnail as ImageSource);
         PreviewPlaceholder.Visibility = PreviewImage.Source is null ? Visibility.Visible : Visibility.Collapsed;
         _shots.Clear();
+        ShotList.Visibility = Visibility.Collapsed;
 
         var urls = hit.ScreenshotUrls.Count > 0
             ? hit.ScreenshotUrls
@@ -776,6 +419,7 @@ public partial class StoreView : UserControl
             if (!hit.HasThumbnail)
                 hit.Thumbnail = bmp;
             _shots.Add(bmp);
+            if (_shots.Count > 1) ShotList.Visibility = Visibility.Visible;
         }
     }
 
@@ -860,7 +504,7 @@ public partial class StoreView : UserControl
         }
         DetailStatus.Visibility = Visibility.Visible;
         DetailStatus.Text = string.IsNullOrWhiteSpace(text)
-            ? "Doel: " + hit.TargetPath
+            ? "Destination · " + hit.TargetPath
             : text;
         DetailStatus.Foreground = hit.StatusKind switch
         {
@@ -875,18 +519,31 @@ public partial class StoreView : UserControl
 
     private void UpdateDetailActions(PackHit hit)
     {
-        var canToggle = hit.IsInstalled && !hit.IsBusy && !hit.IsQueued;
-        var canDelete = (hit.IsInstalled || hit.IsDownloaded) && !hit.IsBusy && !hit.IsQueued;
+        PageButton.IsEnabled = StoreUrls.NormalizeUrl(hit.PageUrl) != null;
+        RefreshDownloads(hit);
+        InstallButton.IsEnabled = !Working && !hit.IsBusy && !hit.IsQueued && (hit.IsRomHack || hit.CanDownload || hit.IsDownloaded);
+        InstallButton.Content = InstallCaption(hit);
+        var canToggle = !Working && CanToggle(hit);
+        var canDelete = !Working && (hit.IsInstalled || hit.IsDownloaded) && !hit.IsBusy && !hit.IsQueued;
         EnableBtn.Visibility = canToggle && !hit.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         DisableBtn.Visibility = canToggle && hit.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         DeleteBtn.Visibility = canDelete ? Visibility.Visible : Visibility.Collapsed;
         DetailActions.Visibility = canToggle || canDelete ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    public void RefreshActions()
+    {
+        if (ResultList.SelectedItem is PackHit hit) UpdateDetailActions(hit);
+        else RefreshDownloads(null);
+    }
+
     private void ClearDetail()
     {
         if (_detailHit is not null)
             _detailHit.PropertyChanged -= Hit_PropertyChanged;
+        _shotCts?.Cancel();
+        RefreshDownloads(null);
+        InstallButton.IsEnabled = PageButton.IsEnabled = false;
         _detailHit = null;
         DetailTitle.Text = "";
         DetailMeta.Text = "";
@@ -907,15 +564,7 @@ public partial class StoreView : UserControl
             MessageBox.Show("Select a result first to download.", "Store");
             return;
         }
-        if (hit.IsRomHack)
-        {
-            var ok = MessageBox.Show(
-                PackStore.LegalHackNl + Environment.NewLine + Environment.NewLine +
-                "Continue and download the patch only? The original is never overwritten; a separate ROM is made.",
-                "ROM-hack", MessageBoxButton.YesNo, MessageBoxImage.Information);
-            if (ok != MessageBoxResult.Yes) return;
-        }
-        if (!hit.CanDownload && !hit.IsRomHack)
+        if (!hit.CanDownload && !hit.IsRomHack && !hit.IsDownloaded)
         {
             MessageBox.Show(
                 "No automatic download for this item. The page will open so you can save the file yourself.",
@@ -947,12 +596,12 @@ public partial class StoreView : UserControl
     private void ResultMenu_Opening(object sender, ContextMenuEventArgs e)
     {
         if (Mouse.DirectlyOver is DependencyObject src &&
-            ItemsControl.ContainerFromElement(ResultList, src) is ListViewItem item &&
+            ItemsControl.ContainerFromElement(ResultList, src) is ListBoxItem item &&
             item.DataContext is PackHit hit)
             ResultList.SelectedItem = hit;
 
         var selected = ResultList.SelectedItem as PackHit;
-        var canToggle = selected is { IsInstalled: true, IsBusy: false, IsQueued: false };
+        var canToggle = !Working && CanToggle(selected);
         var canDelete = selected is { IsBusy: false, IsQueued: false } &&
                         (selected.IsInstalled || selected.IsDownloaded);
         EnableMenu.Visibility = canToggle && selected is { IsEnabled: false }
@@ -977,7 +626,8 @@ public partial class StoreView : UserControl
 
     private static void OpenPage(PackHit hit)
     {
-        if (string.IsNullOrWhiteSpace(hit.PageUrl)) return;
-        Process.Start(new ProcessStartInfo(hit.PageUrl) { UseShellExecute = true });
+        if (StoreUrls.NormalizeUrl(hit.PageUrl) is not string link) return;
+        try { Process.Start(new ProcessStartInfo(link) { UseShellExecute = true }); }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "Open page"); }
     }
 }

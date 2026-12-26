@@ -1,0 +1,55 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Sesame.Deck.Views.ArtworkWindow" WindowStartupLocation="CenterOwner" Title="Artwork"
+        Width="940" Height="610" MinWidth="720" MinHeight="460" Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="18" RowSpacing="14">
+    <DockPanel>
+      <CheckBox DockPanel.Dock="Right" Content="Masks" Name="Masks" Click="Mask_Click"/>
+      <TextBlock Name="GameTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    </DockPanel>
+    <Grid Grid.Row="1" ColumnDefinitions="240,*" ColumnSpacing="16">
+      <Border Background="{DynamicResource Panel}" CornerRadius="10" Padding="12">
+        <Grid RowDefinitions="3*,1.5*,1*,1*" RowSpacing="8">
+          <Image Name="Cover" Stretch="Uniform"/>
+          <Image Name="Wide" Grid.Row="1" Stretch="Uniform"/>
+          <Image Name="Hero" Grid.Row="2" Stretch="Uniform"/>
+          <Grid Grid.Row="3" ColumnDefinitions="*,60" ColumnSpacing="12">
+            <Image Name="Logo" Stretch="Uniform"/>
+            <Image Name="GameIcon" Grid.Column="1" Stretch="Uniform"/>
+          </Grid>
+        </Grid>
+      </Border>
+      <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="8">
+        <ComboBox Name="Kind" HorizontalAlignment="Stretch"/>
+        <ListBox Name="Choices" Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem"><Setter Property="HorizontalContentAlignment" Value="Stretch"/></Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid ColumnDefinitions="152,*" Margin="4,6" ColumnSpacing="14">
+                <Image Source="{Binding Main.Preview}" Height="92" Stretch="Uniform"/>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6">
+                  <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding Subtitle}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                  <ItemsControl ItemsSource="{Binding Extras}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate><Image Source="{Binding Preview}" Width="60" Height="40" Margin="0,0,6,0" Stretch="Uniform"/></DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+    </Grid>
+    <DockPanel Grid.Row="2">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="Done" Click="Done_Click" IsCancel="True"/>
+        <Button Name="ApplyButton" Content="Use selection" Classes="accent" IsEnabled="False" Click="Use_Click"/>
+      </StackPanel>
+      <TextBlock Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+    </DockPanel>
+  </Grid>
+</Window>

@@ -1,64 +1,115 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Sesame.Deck.Views.OptimizerPage">
+  <UserControl.Styles>
+    <Style Selector="ListBox#GameList ListBoxItem">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+  </UserControl.Styles>
   <Grid>
     <DockPanel>
-      <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" Padding="8,6" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <Button Content="Scan" Click="Scan_Click"/>
-          <Button Classes="accent" Content="Optimize" Click="Apply_Click"/>
-          <Button Content="All on" Click="AllOn_Click"/>
-          <Button Content="All off" Click="AllOff_Click"/>
-          <Button Content="Choose launch" Click="Pick_Click"/>
-          <TextBlock x:Name="Hint" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource Muted}"
-                     Text="Covers come from Steam first, then SteamGridDB if a key is set."/>
+      <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" Padding="16,12" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,155,160,Auto" ColumnSpacing="8">
+            <TextBox x:Name="SearchBox" Watermark="Search titles, paths or platforms"/>
+            <ComboBox Grid.Column="1" x:Name="StateFilter" HorizontalAlignment="Stretch"/>
+            <ComboBox Grid.Column="2" x:Name="SystemFilter" HorizontalAlignment="Stretch"/>
+            <StackPanel Grid.Column="3" Orientation="Horizontal">
+              <Button Content="Scan" Click="Scan_Click"/>
+              <Button Content="Add games…" Click="Import_Click"/>
+              <Button x:Name="FillButton" Content="Find covers" Click="Fill_Click"/>
+              <Button Classes="accent" Content="Sync to Steam…" Click="Apply_Click" Margin="0"/>
+            </StackPanel>
+          </Grid>
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button x:Name="RecompButton" Content="Recomps" Click="Recomps_Click" Padding="10,4"/>
+              <Button Content="Select visible" Click="AllOn_Click" Padding="10,4"/>
+              <Button Content="Clear selection" Click="AllOff_Click" Padding="10,4" Margin="0"/>
+            </StackPanel>
+            <TextBlock x:Name="Summary" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+          </DockPanel>
         </StackPanel>
       </Border>
-      <ScrollViewer x:Name="TileHost" IsVisible="False">
-        <ItemsControl x:Name="TileList">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-              <WrapPanel/>
-            </ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
+      <TextBlock DockPanel.Dock="Bottom" x:Name="Hint" Margin="14,6" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Text="Scan to find games and apps."/>
+      <Grid ColumnDefinitions="*,318">
+        <ListBox x:Name="GameList" SelectionMode="Single">
+          <ListBox.ItemTemplate>
             <DataTemplate>
-              <Border Width="140" Margin="10" Background="{DynamicResource Panel}" CornerRadius="10" Padding="8">
-                <StackPanel>
-                  <Border Width="120" Height="180" Background="{DynamicResource Bg}" ClipToBounds="True" CornerRadius="6">
-                    <Panel>
-                      <TextBlock Text="NO ART" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                 Foreground="#3D6570" FontSize="11"/>
-                      <Image Source="{Binding Cover}" Stretch="UniformToFill"/>
-                    </Panel>
-                  </Border>
-                  <CheckBox IsChecked="{Binding Selected}" Margin="0,8,0,0" Content="{Binding DisplayName}"/>
-                  <TextBlock Text="{Binding SystemName}" Foreground="{DynamicResource Muted}" FontSize="12"/>
+              <Grid ColumnDefinitions="32,52,*,134" Margin="4,4">
+                <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" IsEnabled="{Binding CanInclude}" VerticalAlignment="Center"/>
+                <Border Grid.Column="1" Width="40" Height="60" Background="{DynamicResource Panel}" CornerRadius="4" ClipToBounds="True">
+                  <Panel>
+                    <TextBlock Text="{Binding CoverCode}" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" FontSize="10"/>
+                    <Image Source="{Binding Cover}" Stretch="Uniform"/>
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="10,0" Spacing="4">
+                  <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding SystemName}" Foreground="{DynamicResource Muted}"/>
                 </StackPanel>
-              </Border>
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Spacing="4">
+                  <TextBlock Text="{Binding LibraryStatus}" Foreground="{DynamicResource Accent}"/>
+                  <TextBlock Text="{Binding ArtworkText}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>
+                </StackPanel>
+              </Grid>
             </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </ScrollViewer>
-      <ListBox x:Name="GameList" SelectionMode="Single">
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <Grid ColumnDefinitions="Auto,48,*,140,70,140,70,120,140" Margin="4,6">
-              <CheckBox IsChecked="{Binding Selected}" VerticalAlignment="Center"/>
-              <Border Grid.Column="1" Width="36" Height="54" Margin="8,0" Background="{DynamicResource Panel}" ClipToBounds="True">
-                <Image Source="{Binding Cover}" Stretch="UniformToFill"/>
-              </Border>
-              <TextBlock Grid.Column="2" Text="{Binding DisplayName}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="3" Text="{Binding SystemName}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="4" Text="{Binding KindText}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="5" Text="{Binding TagsText}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="6" Text="{Binding SteamText}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="7" Text="{Binding ArtworkText}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="8" Text="{Binding Status}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
-            </Grid>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <ListBox x:Name="TileList" IsVisible="False" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Width="142" Spacing="4">
+                <Border Width="132" Height="198" Background="{DynamicResource PanelAlt}" CornerRadius="8" ClipToBounds="True">
+                  <Panel>
+                    <TextBlock Text="{Binding SystemName}" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <Image Source="{Binding Cover}" Stretch="UniformToFill" Opacity="0.16"/>
+                    <Image Source="{Binding Cover}" Stretch="Uniform"/>
+                  </Panel>
+                </Border>
+                <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" IsEnabled="{Binding CanInclude}">
+                  <TextBlock MaxWidth="108" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
+                </CheckBox>
+                <TextBlock Text="{Binding LibraryStatus}" Foreground="{DynamicResource Muted}"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock x:Name="EmptyMessage" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="340" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+        <Border Grid.Column="1" Background="{DynamicResource Panel}">
+          <ScrollViewer>
+            <StackPanel Margin="16" Spacing="8" x:Name="Detail">
+              <Image x:Name="Preview" Height="155" Stretch="Uniform"/>
+              <TextBlock x:Name="Meta" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextWrapping="Wrap"/>
+              <TextBlock x:Name="SourcePath" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="12"/>
+              <Grid x:Name="PlatformPanel" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <ComboBox x:Name="PlatformChoice" HorizontalAlignment="Stretch" DisplayMemberBinding="{Binding Name}"/>
+                <Button Grid.Column="1" Content="Set system" Click="SetPlatform_Click" Margin="0"/>
+              </Grid>
+              <Button x:Name="LaunchButton" Content="Choose launch" Click="Pick_Click"/>
+              <TextBlock x:Name="RecompInfo" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="13"/>
+              <CheckBox x:Name="NativeBox" Content="Use native recomp on sync" Click="LaunchMode_Click"/>
+              <CheckBox x:Name="GamepadsBox" Content="Automatic gamepads (Steam Input)" Click="LaunchMode_Click"/>
+              <Button x:Name="CheckPads" Content="Check Deck controllers" Click="CheckPads_Click" Padding="8,4"/>
+              <TextBlock x:Name="PadReport" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}"/>
+              <TextBlock Text="Display name"/>
+              <TextBox x:Name="NameBox"/>
+              <TextBlock Text="Cover search"/>
+              <TextBox x:Name="QueryBox"/>
+              <WrapPanel>
+                <Button Content="Save title" Click="SaveTitle_Click"/>
+                <Button x:Name="SearchButton" Content="Find cover" Click="Search_Click"/>
+                <Button x:Name="GalleryButton" Content="Choose artwork…" Click="Gallery_Click"/>
+              </WrapPanel>
+              <CheckBox x:Name="LockBox" Content="Lock and skip during sync"/>
+              <TextBlock x:Name="Note" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
     </DockPanel>
     <Border x:Name="BusyOverlay" Classes="overlay" IsVisible="False" ZIndex="20">
       <Border Width="560" HorizontalAlignment="Center" VerticalAlignment="Center"

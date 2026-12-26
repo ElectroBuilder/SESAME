@@ -1,6 +1,7 @@
 using System.IO;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using Sesame.Services.GameOptimizer;
 
 namespace Sesame.Models;
 
@@ -30,7 +31,7 @@ public sealed class OptimizerGame : INotifyPropertyChanged
         get => _selected;
         set
         {
-            if (_optimizeLocked) value = false;
+            if (!CanSelect) value = false;
             Set(ref _selected, value);
         }
     }
@@ -47,10 +48,42 @@ public sealed class OptimizerGame : INotifyPropertyChanged
             if (value) Selected = false;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanSelect)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LockGlyph)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LibraryStatus)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanInclude)));
         }
     }
 
-    public bool CanSelect => !_optimizeLocked;
+    public bool NeedsSystem => SystemId == Services.RomScan.Review;
+    public bool CanSelect => !_optimizeLocked && !NeedsSystem;
+    public bool CanInclude => Ready;
+    public string CoverCode => NeedsSystem ? "?" : SystemId.Length is > 0 and <= 4
+        ? SystemId.ToUpperInvariant() : string.Concat(SystemName.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => char.ToUpperInvariant(word[0])).Take(3));
+    public bool Ready => CanSelect && (UseRecomp || (!string.IsNullOrWhiteSpace(Target) &&
+        (!HasLaunchChoices || !string.IsNullOrEmpty(ChosenLaunch))));
+    public string RecompId { get; set; } = "";
+    public bool NativeUpgrade { get; set; }
+    public bool HasRecomp => NativeRecomp.Match(this) != null;
+    private bool? _preferNative;
+    public bool? PreferNative
+    {
+        get => _preferNative;
+        set => Set(ref _preferNative, value);
+    }
+    public bool UseRecomp => HasRecomp && (PreferNative ?? !LaunchLocked);
+    public bool AutoGamepads { get; set; } = true;
+    public bool ManageGamepads => IsRom && (UseRecomp || (!LaunchLocked && (IsRetroArch ||
+        (SystemId == "gc" && DolphinInput.IsBound(this)))));
+    public string LaunchLabel => UseRecomp ? "Native recomp" : EmulatorName;
+    public bool NeedsReview => !OptimizeLocked && (!Ready || Duplicate);
+    public bool Duplicate { get; set; }
+    public string? LocalCoverPath { get; set; }
+    public string? OriginalTitle { get; set; }
+    public string LibraryStatus => OptimizeLocked ? "Locked" : NeedsSystem ? "Choose system" :
+        Status == "External shortcut" ? "External shortcut" : Duplicate ? "Possible duplicate" :
+        UseRecomp ? (InSteam ? "Native · in Steam" : "Native recomp") : string.IsNullOrWhiteSpace(Target) ? "No launcher" :
+        !Ready ? "Choose launch" : InSteam ? "In Steam" : "Ready";
+
     public string LockGlyph => _optimizeLocked ? "\uE72E" : "\uE785";
     public string DisplayName { get => _displayName; set => Set(ref _displayName, value); }
     public string FileName { get; set; } = "";
@@ -85,7 +118,8 @@ public sealed class OptimizerGame : INotifyPropertyChanged
     public ShortcutKind ShortcutKind { get; set; } = ShortcutKind.Rom;
     public bool IsRom => ShortcutKind == ShortcutKind.Rom;
     public List<LaunchChoice> LaunchChoices { get; set; } = new();
-    public string ChosenLaunch { get; set; } = "";
+    private string _chosenLaunch = "";
+    public string ChosenLaunch { get => _chosenLaunch; set => Set(ref _chosenLaunch, value); }
     public bool HasLaunchChoices => LaunchChoices.Count > 1;
     public int? SteamGridDbId { get; set; }
     public string? SelectedGridUrl { get; set; }
@@ -125,7 +159,7 @@ public sealed class OptimizerGame : INotifyPropertyChanged
 
     public string SteamText => InSteam ? "yes" : "no";
     public string ArtworkText => HasArtwork ? ArtworkSource : "missing";
-    public string FpsText => Fps > 0 ? Fps + " fps" : "—";
+    public string FpsText => UseRecomp ? "Display" : Fps > 0 ? Fps + " fps" : "—";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -134,11 +168,18 @@ public sealed class OptimizerGame : INotifyPropertyChanged
         if (Equals(field, value)) return;
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        if (name is nameof(InSteam) or nameof(Status) or nameof(Target) or nameof(ChosenLaunch) or nameof(PreferNative))
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LibraryStatus)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanInclude)));
+        }
         if (name is nameof(InSteam))
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SteamText)));
         if (name is nameof(HasArtwork) or nameof(ArtworkSource))
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ArtworkText)));
-        if (name is nameof(Fps))
+        if (name is nameof(PreferNative) or nameof(EmulatorName))
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LaunchLabel)));
+        if (name is nameof(Fps) or nameof(PreferNative))
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FpsText)));
     }
 }

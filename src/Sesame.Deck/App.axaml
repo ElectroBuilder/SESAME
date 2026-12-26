@@ -2,7 +2,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Sesame.Deck.App">
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#007763"/>
+        <ColorPaletteResources x:Key="Dark" Accent="#59E2C2"/>
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <Style Selector="Window">
       <Setter Property="Background" Value="{DynamicResource Bg}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
@@ -19,9 +24,9 @@
     <Style Selector="Button">
       <Setter Property="Background" Value="{DynamicResource PanelAlt}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="Padding" Value="13,8"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
-      <Setter Property="CornerRadius" Value="6"/>
+      <Setter Property="CornerRadius" Value="8"/>
       <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
       <Setter Property="BorderThickness" Value="1"/>
       <Setter Property="MinHeight" Value="34"/>
@@ -35,6 +40,15 @@
       <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.accent /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+    </Style>
+    <Style Selector="Button.accent:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource AccentHover}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     </Style>
     <Style Selector="Button.chrome">
       <Setter Property="Background" Value="{DynamicResource ChromeBg}"/>
@@ -76,7 +90,7 @@
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="Background" Value="{DynamicResource Panel}"/>
       <Setter Property="FontSize" Value="14"/>
-      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="Padding" Value="13,8"/>
     </Style>
     <Style Selector="TabItem:selected">
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>

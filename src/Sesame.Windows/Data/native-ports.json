@@ -1,0 +1,246 @@
+{
+  "openshao": {
+    "system": "xbox",
+    "title": "Mortal Kombat: Shaolin Monks",
+    "region": "USA / Europe ISO or XISO",
+    "ids": [
+      "4D570029"
+    ],
+    "repo": "OAleex/OpenShao",
+    "tag": "v0.6.0",
+    "asset": "OpenShao-0.6.0-Linux-x64.tar.gz",
+    "sha256": "f43dc2429693f04fe5dc763351a76c2f7e70632e5920b0a7547a60f29a1a4672",
+    "exe": "OpenShao",
+    "files": {
+      "OpenShao/OpenShao": "OpenShao",
+      "OpenShao/licenses/HankenGrotesk-OFL.txt": "licenses/HankenGrotesk-OFL.txt",
+      "OpenShao/licenses/ImGui-components.txt": "licenses/ImGui-components.txt",
+      "OpenShao/licenses/LICENSE.txt": "licenses/LICENSE.txt",
+      "OpenShao/licenses/Lua-MIT.txt": "licenses/Lua-MIT.txt",
+      "OpenShao/licenses/NOTICE.txt": "licenses/NOTICE.txt",
+      "OpenShao/licenses/RapidJSON.txt": "licenses/RapidJSON.txt",
+      "OpenShao/licenses/SDL-components.txt": "licenses/SDL-components.txt",
+      "OpenShao/licenses/THIRD_PARTY.txt": "licenses/THIRD_PARTY.txt",
+      "OpenShao/licenses/Vulkan-Headers-MIT.txt": "licenses/Vulkan-Headers-MIT.txt",
+      "OpenShao/licenses/XboxXBERecomp-MIT.txt": "licenses/XboxXBERecomp-MIT.txt",
+      "OpenShao/licenses/discord-rpc-MIT.txt": "licenses/discord-rpc-MIT.txt",
+      "OpenShao/licenses/glslang-LICENSE.txt": "licenses/glslang-LICENSE.txt",
+      "OpenShao/licenses/miniz-MIT.txt": "licenses/miniz-MIT.txt",
+      "OpenShao/licenses/xz-embedded-0BSD.txt": "licenses/xz-embedded-0BSD.txt"
+    },
+    "players": 2,
+    "controls": "Co-op with two pads or keyboard + pad.",
+    "payload": "74e990745c70ee82df2b7bac197bbad278063020a58c50f8d483757c72b38262"
+  },
+  "skate3": {
+    "system": "x360",
+    "title": "Skate 3",
+    "region": "Xbox 360 ISO",
+    "ids": [
+      "454108E6"
+    ],
+    "repo": "mchughalex/skate3recomp",
+    "tag": "v2.1.1",
+    "asset": "Skate3Recomp-Linux.zip",
+    "sha256": "9bfb85d9154688d7f59304e64fe13a19b082b5e2724e61971bb0ecbb4ed6d2c1",
+    "exe": "skate3",
+    "files": {
+      "Skate3Recomp-Linux/skate3": "skate3",
+      "Skate3Recomp-Linux/librexruntime.so": "librexruntime.so",
+      "Skate3Recomp-Linux/steamdeck/skate3.toml": "steamdeck/skate3.toml",
+      "Skate3Recomp-Linux/LICENSE": "LICENSE"
+    },
+    "players": 1,
+    "controls": "Dual sticks. RB + Start for settings. Initial disc import.",
+    "payload": "2a80bd88e39a62f0d17951d3bc5d973924cc7d6db18965fc41404fae29a37457"
+  },
+  "uprising": {
+    "system": "3ds",
+    "title": "Kid Icarus: Uprising",
+    "region": "USA / Europe / Japan .3ds, .cci or .cxi",
+    "ids": [
+      "0004000000030100",
+      "0004000000030200",
+      "0004000000030000"
+    ],
+    "repo": "Angle-Brackets/UprisingRecompiled",
+    "tag": "v0.4.3",
+    "asset": "uprising-recompiled-linux-x64.tar.gz",
+    "sha256": "1c981976e5e801978043658a3a856838d3344bcd1dfcffe2bed5189fa89fa529",
+    "exe": "uprising-recompiled",
+    "files": {
+      "uprising-recompiled": "uprising-recompiled"
+    },
+    "players": 1,
+    "controls": "Twin sticks. Optional gyro may require direct device access. Multiplayer uses separate devices.",
+    "payload": "c13d7be86c156a705466f8a1ba978c5c4ae9921075aff5dbdc4fe98cbd2079f2"
+  },
+  "luigi": {
+    "system": "gc",
+    "title": "Luigi's Mansion",
+    "region": "USA / Europe / Japan ISO, GCM, RVZ or WIA",
+    "ids": [
+      "GLME01",
+      "GLMP01",
+      "GLMJ01"
+    ],
+    "repo": "rob646464/luigis-mansion-recompiled",
+    "tag": "v1.1.8",
+    "asset": "LuigisMansionRecompiled-1.1.8-linux-x86_64.tar.gz",
+    "sha256": "440b95e5a7f5cd3498a0c2e9f00868b51360d9a7dcd6c0f62e99d1fc3f525b40",
+    "exe": "LuigisMansionRecomp",
+    "files": {
+      "LuigisMansionRecompiled-linux-x86_64/LuigisMansionRecomp": "LuigisMansionRecomp",
+      "LuigisMansionRecompiled-linux-x86_64/NOTICE.md": "NOTICE.md",
+      "LuigisMansionRecompiled-linux-x86_64/llvm/lib/libxml2.so.2": "llvm/lib/libxml2.so.2",
+      "LuigisMansionRecompiled-linux-x86_64/README.txt": "README.txt",
+      "LuigisMansionRecompiled-linux-x86_64/llvm/bin/clang": "llvm/bin/clang",
+      "LuigisMansionRecompiled-linux-x86_64/llvm/bin/ld.lld": "llvm/bin/ld.lld"
+    },
+    "players": 1,
+    "controls": "Dual sticks. Disc compilation on first launch.",
+    "tools": [
+      "llvm/bin/clang",
+      "llvm/bin/ld.lld"
+    ],
+    "payload": "64df59c000eed0aeff438fb0dbf67b015fc6c87d91a9c063e3d2a11f9b673173"
+  },
+  "ie2firestorm": {
+    "system": "nds",
+    "title": "Inazuma Eleven 2: Fire Storm",
+    "region": "BEEF / BEEP / BEES / BEEI .nds",
+    "ids": [
+      "BEEF",
+      "BEEP",
+      "BEES",
+      "BEEI"
+    ],
+    "repo": "NassCT/ie-recomp",
+    "tag": "launcher-v0.1.33",
+    "asset": "IE-Recomp-0.1.33-Linux-x64.AppImage",
+    "sha256": "ec39b4d940aad284439cdb1d9d86e2c8eef96ea1902a0959415f1db1ec58bd15",
+    "exe": "IE-Recomp.AppImage",
+    "files": {
+      "IE-Recomp.AppImage": "IE-Recomp.AppImage"
+    },
+    "players": 1,
+    "controls": "Pad controls the touch cursor. First build takes a few minutes.",
+    "dumps": [
+      {
+        "name": "France",
+        "size": 268435456,
+        "crc32": "b574d31b"
+      },
+      {
+        "name": "Europe",
+        "size": 268435456,
+        "crc32": "c32471b6"
+      },
+      {
+        "name": "Spain",
+        "size": 268435456,
+        "crc32": "207df617"
+      },
+      {
+        "name": "Italy",
+        "size": 268435456,
+        "crc32": "094f2f8e"
+      }
+    ],
+    "payload": "5a49ebd2bedb9f83a1f366648d2df799815b6dcc934f450c3700700a4d54a3d8"
+  },
+  "ie2blizzard": {
+    "system": "nds",
+    "title": "Inazuma Eleven 2: Blizzard",
+    "region": "BEBF / BEBP / BEBS / BEBI .nds",
+    "ids": [
+      "BEBF",
+      "BEBP",
+      "BEBS",
+      "BEBI"
+    ],
+    "repo": "NassCT/ie-recomp",
+    "tag": "launcher-v0.1.33",
+    "asset": "IE-Recomp-0.1.33-Linux-x64.AppImage",
+    "sha256": "ec39b4d940aad284439cdb1d9d86e2c8eef96ea1902a0959415f1db1ec58bd15",
+    "exe": "IE-Recomp.AppImage",
+    "files": {
+      "IE-Recomp.AppImage": "IE-Recomp.AppImage"
+    },
+    "players": 1,
+    "controls": "Pad controls the touch cursor. First build takes a few minutes.",
+    "dumps": [
+      {
+        "name": "France",
+        "size": 268435456,
+        "crc32": "73f7a01a"
+      },
+      {
+        "name": "Europe",
+        "size": 268435456,
+        "crc32": "391e1b3c"
+      },
+      {
+        "name": "Spain",
+        "size": 268435456,
+        "crc32": "925ecc40"
+      },
+      {
+        "name": "Italy",
+        "size": 268435456,
+        "crc32": "d88a7aee"
+      }
+    ],
+    "payload": "5a49ebd2bedb9f83a1f366648d2df799815b6dcc934f450c3700700a4d54a3d8"
+  },
+  "ie1": {
+    "system": "nds",
+    "title": "Inazuma Eleven",
+    "region": "YEEF / YEEP / YEEI / YEES / YEEJ .nds",
+    "ids": [
+      "YEEF",
+      "YEEP",
+      "YEEI",
+      "YEES",
+      "YEEJ"
+    ],
+    "repo": "NassCT/ie-recomp",
+    "tag": "launcher-v0.1.33",
+    "asset": "IE-Recomp-0.1.33-Linux-x64.AppImage",
+    "sha256": "ec39b4d940aad284439cdb1d9d86e2c8eef96ea1902a0959415f1db1ec58bd15",
+    "exe": "IE-Recomp.AppImage",
+    "files": {
+      "IE-Recomp.AppImage": "IE-Recomp.AppImage"
+    },
+    "players": 1,
+    "controls": "Pad controls the touch cursor. First build takes a few minutes.",
+    "dumps": [
+      {
+        "name": "France",
+        "size": 268435456,
+        "crc32": "1ab39bca"
+      },
+      {
+        "name": "Europe",
+        "size": 268435456,
+        "crc32": "c18c1468"
+      },
+      {
+        "name": "Italy",
+        "size": 268435456,
+        "crc32": "40734946"
+      },
+      {
+        "name": "Spain",
+        "size": 268435456,
+        "crc32": "fb0ffbdc"
+      },
+      {
+        "name": "Japan",
+        "size": 134217728,
+        "crc32": "edcfa217"
+      }
+    ],
+    "payload": "5a49ebd2bedb9f83a1f366648d2df799815b6dcc934f450c3700700a4d54a3d8"
+  }
+}

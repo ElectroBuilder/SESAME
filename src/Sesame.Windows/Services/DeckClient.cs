@@ -17,6 +17,7 @@ public sealed class DeckClient : IDisposable
     private SftpClient? _sftp;
     private ShellStream? _shell;
     private Process? _localShell;
+    private bool _localTerminal;
     private StreamWriter? _localIn;
     private CancellationTokenSource? _shellCts;
 
@@ -162,6 +163,21 @@ public sealed class DeckClient : IDisposable
         }
     }
 
+    internal T ReadStream<T>(string path, Func<Stream, T> read)
+    {
+        lock (_gate)
+        {
+            if (_kind == Kind.Local)
+            {
+                using var file = File.OpenRead(path);
+                return read(file);
+            }
+            EnsureAliveLocked();
+            using var remote = _sftp!.OpenRead(path);
+            return read(remote);
+        }
+    }
+
     public byte[] ReadBytes(string path)
     {
         lock (_gate)
@@ -220,6 +236,20 @@ public sealed class DeckClient : IDisposable
 
     public void WriteText(string path, string text) =>
         WriteBytes(path, Encoding.UTF8.GetBytes(text ?? ""));
+
+    public void RenameNew(string from, string to)
+    {
+        lock (_gate)
+        {
+            if (Exists(to)) throw new IOException("That name is already in use.");
+            if (_kind == Kind.Local)
+            {
+                if (Directory.Exists(from)) Directory.Move(from, to);
+                else File.Move(from, to, overwrite: false);
+            }
+            else _sftp!.RenameFile(from, to);
+        }
+    }
 
     public void Rename(string from, string to)
     {
@@ -292,6 +322,35 @@ public sealed class DeckClient : IDisposable
             }
             EnsureAliveLocked();
             UploadFileLocked(localPath, remoteDir, progress, remoteName);
+        }
+    }
+
+    // A disconnected upload must never look like a complete ROM on the next scan.
+    public void ImportGameFile(string source, string destination)
+    {
+        lock (_gate)
+        {
+            var directory = Parent(destination);
+            var tempName = ".sesame-" + Guid.NewGuid().ToString("N") + ".part";
+            var temp = Combine(directory, tempName);
+            try
+            {
+                UploadFileNew(source, directory, remoteName: tempName);
+                if (FileLength(temp) != new FileInfo(source).Length)
+                    throw new IOException("Incomplete transfer of " + Path.GetFileName(source));
+                if (_kind == Kind.Local) File.Move(temp, destination, overwrite: false);
+                else _sftp!.RenameFile(temp, destination);
+            }
+            catch
+            {
+                try
+                {
+                    if (_kind == Kind.Local) File.Delete(temp);
+                    else if (_sftp?.IsConnected == true && _sftp.Exists(temp)) _sftp.DeleteFile(temp);
+                }
+                catch { /* Leave an interrupted transfer hidden if the connection is gone. */ }
+                throw;
+            }
         }
     }
 
@@ -415,7 +474,7 @@ public sealed class DeckClient : IDisposable
                     ShellOutput?.Invoke("Not connected — click Connect first.\r\n");
                     return;
                 }
-                try { _localIn.Write(text); _localIn.Flush(); }
+                try { _localIn.Write(_localTerminal ? text : text.Replace('\r', '\n')); _localIn.Flush(); }
                 catch (Exception ex)
                 {
                     ShellOutput?.Invoke("\r\n[terminal] write failed: " + ex.Message + "\r\n");
@@ -503,6 +562,7 @@ public sealed class DeckClient : IDisposable
             .Select(f => new RemoteItem
             {
                 IsDirectory = f.IsDirectory,
+                IsLink = f.IsSymbolicLink,
                 Name = f.Name,
                 FullPath = Combine(path, f.Name),
                 Size = f.Length,
@@ -535,7 +595,7 @@ public sealed class DeckClient : IDisposable
     {
         foreach (var entry in _sftp!.ListDirectory(path).Where(e => e.Name is not "." and not ".."))
         {
-            if (entry.IsDirectory)
+            if (entry.IsDirectory && !entry.IsSymbolicLink)
                 DeleteDirectoryLocked(Combine(path, entry.Name));
             else
                 _sftp.DeleteFile(Combine(path, entry.Name));
@@ -836,6 +896,7 @@ public sealed class DeckClient : IDisposable
                 return new RemoteItem
                 {
                     IsDirectory = dir,
+                    IsLink = File.GetAttributes(full).HasFlag(FileAttributes.ReparsePoint),
                     Name = name,
                     FullPath = unix,
                     Size = size,
@@ -891,23 +952,26 @@ public sealed class DeckClient : IDisposable
         psi.ArgumentList.Add(command);
         using var proc = Process.Start(psi)
             ?? throw new InvalidOperationException("Kon bash niet starten.");
+        // The Deck can fill both pipe buffers during a large scan. Drain while the child runs.
+        var stdout = proc.StandardOutput.ReadToEndAsync();
+        var stderr = proc.StandardError.ReadToEndAsync();
         if (!proc.WaitForExit(Math.Max(1, timeoutSeconds) * 1000))
         {
             try { proc.Kill(entireProcessTree: true); } catch { /* ignore */ }
             throw new TimeoutException("Commando duurde te lang.");
         }
-        var stdout = proc.StandardOutput.ReadToEnd();
-        var stderr = proc.StandardError.ReadToEnd();
-        return stdout + stderr;
+        return stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult();
     }
 
     private void StartLocalShell()
     {
         StopShellLocked();
+        // util-linux script supplies a PTY for interactive editing, history and Ctrl+C.
+        _localTerminal = File.Exists("/usr/bin/script");
         var psi = new ProcessStartInfo
         {
-            FileName = "/bin/bash",
-            Arguments = "-l",
+            FileName = _localTerminal ? "/usr/bin/script" : "/bin/bash",
+            Arguments = _localTerminal ? "-qefc \"/bin/bash -il\" /dev/null" : "-l",
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

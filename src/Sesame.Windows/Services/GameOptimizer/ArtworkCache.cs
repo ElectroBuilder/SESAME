@@ -11,6 +11,20 @@ public static class ArtworkCache
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.OrdinalIgnoreCase);
     private static readonly string Dir = AppDataPaths.CacheDir("art-cache");
 
+    public static byte[]? ReadLocal(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        try
+        {
+            var path = Path.Combine(Dir, Hash(url) + ".bin");
+            if (File.Exists(path) && new FileInfo(path).Length is > 200 and <= 24000000)
+                return File.ReadAllBytes(path);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return null;
+    }
+
     public static async Task<byte[]?> GetOrFetchAsync(string url, Func<CancellationToken, Task<byte[]?>> fetch,
         CancellationToken ct)
     {

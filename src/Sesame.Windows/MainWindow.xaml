@@ -18,12 +18,12 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     </Window.Resources>
     <DockPanel>
-        <Border DockPanel.Dock="Top" Background="{DynamicResource BrandBar}" Padding="16,12"
-                BorderBrush="{DynamicResource BrandAccent}" BorderThickness="0,0,0,2">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource BrandBar}" Padding="16,10"
+                BorderBrush="{DynamicResource BrandAccent}" BorderThickness="0,0,0,1">
             <Grid x:Name="HeaderControls">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="1.5*" MinWidth="100" MaxWidth="220"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
@@ -33,19 +33,16 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,20,0">
-                    <Image Width="72" Height="72" Margin="0,0,16,0"
+                    <Image Width="42" Height="42" Margin="0,0,16,0"
                            Source="pack://application:,,,/Assets/sesame-icon-lg.png" Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="SESAME" FontWeight="Bold" FontSize="32" FontFamily="Segoe UI"
+                            <TextBlock Text="SESAME" FontWeight="Bold" FontSize="24" FontFamily="Segoe UI"
                                        Foreground="{DynamicResource BrandAccent}" VerticalAlignment="Center"/>
                             <TextBlock x:Name="VersionText" Text="v0.0.0" FontSize="14" FontWeight="SemiBold"
                                        Foreground="{DynamicResource Gold}" VerticalAlignment="Bottom" Margin="12,0,0,5"/>
                         </StackPanel>
-                        <TextBlock Text="{x:Static core:AppBrand.Tagline}"
-                                   FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Gold}"
-                                   Margin="0,4,0,0" Opacity="0.9"/>
                     </StackPanel>
                 </StackPanel>
                 <ComboBox x:Name="ProfileBox" Grid.Column="1" DisplayMemberPath="Name"
@@ -58,7 +55,7 @@
                 <Button x:Name="DisconnectBtn" Grid.Column="4" Content="Disconnect" Style="{StaticResource ChromeButton}"
                         VerticalAlignment="Center" Height="34" MinHeight="34" MaxHeight="34"
                         Click="Disconnect_Click" IsEnabled="False"/>
-                <TextBlock x:Name="StatusText" Grid.Column="5" VerticalAlignment="Center" Margin="12,0,0,0"
+                <TextBlock x:Name="StatusText" TextTrimming="CharacterEllipsis" Grid.Column="5" VerticalAlignment="Center" Margin="12,0,0,0"
                            Foreground="{DynamicResource BrandMuted}" Text="Not connected"/>
                 <Button x:Name="TermToggleBtn" Grid.Column="6" Content="Hide terminal" Style="{StaticResource ChromeButton}"
                         VerticalAlignment="Center" Height="34" MinHeight="34" MaxHeight="34" Click="TermToggle_Click"
@@ -75,7 +72,7 @@
         <StatusBar DockPanel.Dock="Bottom">
             <StatusBarItem>
                 <TextBlock x:Name="FooterText" Foreground="{DynamicResource Muted}"
-                           Text="Drop files here to upload them to the current folder or a game."/>
+                           Text="Drop mixed folders onto Home or Library to import games. Use Files for regular uploads."/>
             </StatusBarItem>
         </StatusBar>
 
@@ -88,16 +85,17 @@
 
             <Grid x:Name="WorkspaceGrid" Grid.Row="0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="260"/>
-                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="0"/>
+                    <ColumnDefinition Width="0"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <DockPanel Grid.Column="0" Background="{DynamicResource Panel}">
+                <DockPanel x:Name="QuickPane" Visibility="Collapsed" Grid.Column="0" Background="{DynamicResource Panel}">
                     <TextBlock DockPanel.Dock="Top" Text="Quick access" FontWeight="SemiBold"
                                Foreground="{DynamicResource Text}" Margin="12,10,12,6"/>
                     <StackPanel DockPanel.Dock="Bottom" Margin="8,8">
-                        <Button Content="Pin current folder" Click="PinCurrent_Click"
+                        <Button Content="Add folder to library" Click="AddSource_Click" Margin="0,0,0,6"/>
+                    <Button Content="Pin current folder" Click="PinCurrent_Click"
                                 ToolTip="Add the open folder to quick access"/>
                     </StackPanel>
                     <TreeView x:Name="QuickTree" SelectedItemChanged="QuickTree_Selected"
@@ -110,28 +108,44 @@
                         </TreeView.ContextMenu>
                     </TreeView>
                 </DockPanel>
-                <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="{DynamicResource Bg}"/>
+                <GridSplitter x:Name="QuickSplit" Visibility="Collapsed" Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="{DynamicResource Bg}"/>
 
                 <TabControl Grid.Column="2" x:Name="MainTabs" SelectionChanged="MainTabs_Changed">
-                    <TabItem Header="Dashboard">
+                    <TabItem Header="Home">
                         <local:DashboardView x:Name="DashPanel"/>
                     </TabItem>
                     <TabItem Header="Files">
                         <DockPanel Background="{DynamicResource Bg}">
-                            <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAlt}"
-                                    BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="8,6">
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="Back" Click="Back_Click"/>
-                                    <Button Content="Up" Click="Up_Click"/>
-                                    <Button Content="Refresh" Click="Refresh_Click"/>
-                                    <Button Content="New folder" Click="NewFolder_Click"/>
-                                    <Button Content="Open" Click="Open_Click"/>
-                                    <Button Content="Download" Click="Download_Click"/>
-                                    <Button Content="Delete" Click="Delete_Click"/>
-                                    <TextBox x:Name="PathBox" Width="380" Margin="4,0,8,0" KeyDown="PathBox_KeyDown"/>
-                                    <Button Content="Go" Click="Go_Click"/>
-                                </StackPanel>
-                            </Border>
+                            <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,10">
+                          <StackPanel>
+                            <DockPanel>
+                              <Button DockPanel.Dock="Right" Content="Go" Click="Go_Click" Style="{StaticResource AccentButton}" Margin="0"/>
+                              <Button DockPanel.Dock="Left" x:Name="FileBack" Content="Back" Click="Back_Click" IsEnabled="False"/>
+                              <Button DockPanel.Dock="Left" Content="Up" Click="Up_Click"/>
+                              <Button DockPanel.Dock="Left" Content="Home" Click="FileHome_Click"/>
+                              <Button DockPanel.Dock="Left" Content="Refresh" Click="Refresh_Click"/>
+                              <TextBox x:Name="PathBox" Margin="0,0,8,0" KeyDown="PathBox_KeyDown"/>
+                            </DockPanel>
+                            <DockPanel Margin="0,8,0,8">
+                              <CheckBox DockPanel.Dock="Right" x:Name="FileHidden" Content="Hidden" VerticalAlignment="Center"/>
+                              <ComboBox DockPanel.Dock="Right" x:Name="FileOrder" Width="114" Margin="0,0,10,0"/>
+                              <ComboBox DockPanel.Dock="Right" x:Name="FileKind" Width="130" Margin="0,0,8,0"/>
+                              <TextBlock DockPanel.Dock="Left" Text="Find" Margin="0,0,10,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+                              <TextBox x:Name="FileSearch" KeyDown="FileSearch_KeyDown" Margin="0,0,8,0"/>
+                            </DockPanel>
+                            <WrapPanel>
+                              <Button Content="New folder" Click="NewFolder_Click"/>
+                              <Button Content="Upload…" Click="FileUpload_Click"/>
+                              <Button Content="Open" x:Name="FileOpen" Click="Open_Click"/>
+                              <Button Content="Rename" x:Name="FileRename" Click="Rename_Click"/>
+                              <Button Content="Download" x:Name="FileDownload" Click="Download_Click"/>
+                              <Button Content="Delete…" x:Name="FileDelete" Click="Delete_Click"/>
+                            </WrapPanel>
+                          </StackPanel>
+                        </Border>
+                        <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelAlt}" Padding="12,8">
+                          <TextBlock x:Name="FileSummary" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Text="Connect to explore your files."/>
+                        </Border>
                             <ListView x:Name="FileList"
                                       SelectionMode="Extended"
                                       MouseDoubleClick="FileList_DoubleClick"
@@ -193,24 +207,31 @@
                     <TabItem Header="Apps">
                         <local:AppsView x:Name="AppsPanel"/>
                     </TabItem>
-                    <TabItem Header="Games">
+                    <TabItem Header="Game files">
                         <DockPanel Background="{DynamicResource Bg}">
                             <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAlt}"
                                     BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="8,6">
-                                <StackPanel Orientation="Horizontal">
-                                    <Button Content="Scan library" Click="ScanGames_Click"/>
+                                <WrapPanel>
+                                    <Button Content="Scan" Click="ScanGames_Click"/>
                                     <Button Content="+ Game" Click="AddGame_Click"
                                             ToolTip="Add a game the scanner missed. Name and executable path are enough."/>
-                                    <Button Content="Open ROM folder" Click="OpenRom_Click"/>
-                                    <Button Content="Open mods" Click="OpenMods_Click"/>
-                                    <Button Content="Open saves" Click="OpenSaves_Click"/>
-                                    <Button Content="Open texture packs" Click="OpenTextures_Click"/>
+                                    <Button x:Name="GameFolder" Content="ROM folder" Click="OpenRom_Click"/>
+                                    <Button x:Name="GameMods" Content="Mods" Click="OpenMods_Click"/>
+                                    <Button x:Name="GameSaves" Content="Saves" Click="OpenSaves_Click"/>
+                                    <Button x:Name="GameTextures" Content="Textures" Click="OpenTextures_Click"/>
                                     <Button Content="Install mod…" Click="InstallMod_Click"/>
+                                    <Button Content="Apply patch…" Click="ApplyRomHack_Click"/>
                                     <Button Content="To Dutch…" Click="TranslateDutch_Click"
                                             ToolTip="Dutch text patch for an N64, NES or SNES ROM. The original file stays."/>
                                     <Button Content="Search packs…" Style="{StaticResource AccentButton}" Click="SearchPacks_Click"/>
-                                </StackPanel>
+                                </WrapPanel>
                             </Border>
+                            <DockPanel DockPanel.Dock="Top" Margin="12,8">
+                                <TextBlock DockPanel.Dock="Left" Text="Find" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+                                <TextBox DockPanel.Dock="Left" x:Name="GameSearch" Width="260"/>
+                                <Button DockPanel.Dock="Left" Content="Clear" Click="ClearGameSearch_Click" Margin="8,0,0,0"/>
+                                <TextBlock Text="Choose a game to open its folders or find packs." Margin="14,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                            </DockPanel>
                             <ListView x:Name="GameList"
                                       PreviewMouseRightButtonDown="GameList_RightDown"
                                       MouseDoubleClick="OpenRom_Click"
@@ -245,7 +266,7 @@
                             </ListView>
                         </DockPanel>
                     </TabItem>
-                    <TabItem Header="Optimize">
+                    <TabItem Header="Library">
                         <local:GameOptimizerView x:Name="OptimizerPanel"/>
                     </TabItem>
                     <TabItem Header="Store">

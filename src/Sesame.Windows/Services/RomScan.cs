@@ -1,3 +1,6 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
 using System.IO;
 using System.Text.RegularExpressions;
 using Sesame.Models;
@@ -19,61 +22,81 @@ public sealed class RomFileHit
     public string SystemLabel { get; init; } = "";
     public string FileName { get; init; } = "";
     public string FullPath { get; init; } = "";
+    public string? LocalTitle { get; init; }
+    public string? CoverPath { get; init; }
     public string? InnerFileName { get; init; }
+}
+
+internal sealed class ScanFile
+{
+    public string Path { get; set; } = "";
+    public string Folder { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Cover { get; set; }
+    public string[]? Entries { get; set; }
+    public string? Header { get; set; }
+    public string? Manifest { get; set; }
 }
 
 public static class RomScan
 {
-    private static readonly Regex TitleId = new(@"0[1-9A-Fa-f][0-9A-Fa-f]{14}", RegexOptions.Compiled);
-    private static readonly Regex TrackName = new(
-        @"\s*\(\s*Track\s*\d+(\s+of\s+\d+)?\s*\)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
+    public const string Review = "review";
     private static readonly HashSet<string> SkipDirs = new(StringComparer.OrdinalIgnoreCase)
     {
-        "downloaded_media", "media", "images", "videos", "screenshots", "manuals",
-        "covers", "boxart", "fanart", "marquees", "cache", ".git", "sys", "files",
-        "bios", "keys", "cheats", "codes", "saves", "savestates",
-        "dolphin", "pcsx2", "duckstation", "retroarch", "ppsspp", "cemu", "ryujinx",
-        "yuzu", "eden", "citron", "xemu", "flycast", "mame", "rpcs3", "primehack"
+        "downloaded_media", "media", "images", "videos", "screenshots", "manuals", "mods",
+        "covers", "boxart", "fanart", "marquees", "cache", "sys", "bios", "keys", "cheats",
+        "codes", "saves", "savestates", "textures", "nand", "updates", "dlc", "firmware",
+        "node_modules", "compatdata", "shadercache", "steamapps"
     };
 
-    private static readonly HashSet<string> DiscCompanions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".bin", ".img", ".iso", ".wav", ".ccd", ".sub", ".mds", ".mdf", ".raw"
-    };
+    internal static bool SkipDirectory(string name) => SkipDirs.Contains(name);
+
+    private static readonly HashSet<string> Extensions = SystemCatalog.All.SelectMany(p => p.Extensions)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyList<RomSystemFolder> Systems { get; private set; } = [];
 
     public static IReadOnlyList<RomFileHit> ListFiles(DeckClient client, AppCatalog catalog)
     {
-        var folders = new Dictionary<string, RomSystemFolder>(StringComparer.OrdinalIgnoreCase);
-        var files = new List<RomFileHit>();
-
+        var roots = RomRoots(catalog).ToList();
+        List<ScanFile> rows;
         try
         {
-            ParseOutput(WalkPython(client, catalog), folders, files);
+            using var reader = new StreamReader(typeof(RomScan).Assembly.GetManifestResourceStream("Sesame.rom-scan.py")!);
+            var args = new[] { reader.ReadToEnd().Replace("\r\n", "\n"), string.Join(",", SkipDirs),
+                string.Join(",", Extensions) }.Concat(roots);
+            var output = client.Execute("python3 -c " + string.Join(" ", args.Select(DeckClient.ShQuote)), 90);
+            rows = ParseOutput(output);
         }
         catch
         {
-            WalkSftp(client, catalog, folders, files);
+            rows = WalkSftp(client, roots);
         }
 
-        var kept = DropCompanions(files)
-            .GroupBy(f => f.FullPath.TrimEnd('/'), StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToList();
-        Systems = folders.Values
-            .Where(s => kept.Any(f =>
-                f.SystemFolder.Equals(s.Key, StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(s => s.Label, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return kept;
+        var paths = LibraryPaths.Current;
+        var hits = ResolveFiles(rows, path => paths.SystemChoices.GetValueOrDefault(LibraryPaths.ChoiceKey(client, path)));
+        Systems = hits.Select(f => (f.SystemFolder, Path: DeckClient.Parent(f.FullPath)))
+            .Where(x => SystemCatalog.FromFolder(x.Path)?.Id == x.SystemFolder)
+            .Distinct().Select(x => new RomSystemFolder
+            {
+                Key = x.SystemFolder, SystemId = x.SystemFolder, Path = x.Path, Label = SidebarName(x.SystemFolder)
+            }).OrderBy(x => x.Label).ToList();
+        return hits;
     }
 
-    public static IEnumerable<RomFileHit> PickPrimary(IEnumerable<RomFileHit> files) =>
-        files.GroupBy(GroupKey, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.OrderBy(f => RomNameCleaner.Rank(Path.GetExtension(f.FileName))).First());
+    internal static List<ScanFile> ParseOutput(string output)
+    {
+        var files = new List<ScanFile>();
+        using var reader = new StringReader(output);
+        while (reader.ReadLine() is { } line)
+        {
+            if (line == "SESAME-END") return files;
+            if (line.StartsWith('{') && JsonSerializer.Deserialize<ScanFile>(line) is { } row)
+                files.Add(row);
+        }
+        throw new InvalidDataException("Incomplete ROM scan.");
+    }
 
     public static string DisplayCode(string folder)
     {
@@ -98,88 +121,12 @@ public static class RomScan
         return folder.Length <= 5 ? folder.ToUpperInvariant() : char.ToUpper(folder[0]) + folder[1..];
     }
 
-    private static void RememberFolder(Dictionary<string, RomSystemFolder> folders, string key, string path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        path = path.Replace('\\', '/').TrimEnd('/');
-        var folderName = Path.GetFileName(path);
-        if (string.IsNullOrEmpty(folderName)) return;
-        if (SkipDirs.Contains(folderName)) return;
-        var profile = SystemCatalog.FromFolder(folderName) ?? SystemCatalog.FromFolder(key);
-        var id = profile?.Id ?? StoreGame.FoldSystem(folderName);
-        if (string.IsNullOrEmpty(id)) id = folderName.ToLowerInvariant();
-        if (folders.Values.Any(s => string.Equals(s.Path, path, StringComparison.OrdinalIgnoreCase)))
-            return;
-        folders[id + "|" + path] = new RomSystemFolder
-        {
-            Key = folderName,
-            Label = SidebarName(folderName),
-            Path = path,
-            SystemId = id
-        };
-    }
-
-    private static string WalkPython(DeckClient client, AppCatalog catalog)
-    {
-        const string py =
-            "import os,glob,sys,zipfile\n" +
-            "skip_dir={'downloaded_media','media','images','videos','screenshots','manuals','covers','boxart','fanart','marquees','cache','.git','sys','files','bios','keys','cheats','codes','saves','savestates','dolphin','pcsx2','duckstation','retroarch','ppsspp','cemu','ryujinx','yuzu','eden','citron','xemu','flycast','mame','rpcs3','primehack'}\n" +
-            "skip_ext={'.txt','.xml','.json','.md','.nfo','.jpg','.jpeg','.png','.gif','.webp','.mp4','.mkv','.avi','.srm','.sav','.state','.cfg','.ini','.log','.html','.htm','.pdf','.url','.desktop','.exe','.sh','.bat','.cmd','.appimage','.so','.dll'}\n" +
-            "roots=sys.argv[1:]\n" +
-            "extra=glob.glob('/run/media/deck/*/Emulation/roms')+glob.glob('/run/media/*/Emulation/roms')\n" +
-            "seen=set()\n" +
-            "seen_files=set()\n" +
-            "def walk(root, sysname, depth):\n" +
-            "    root=os.path.realpath(root)\n" +
-            "    if not os.path.isdir(root) or root in seen or depth>5: return\n" +
-            "    seen.add(root)\n" +
-            "    try: names=os.listdir(root)\n" +
-            "    except: return\n" +
-            "    files=[n for n in names if os.path.isfile(os.path.join(root,n))]\n" +
-            "    dirs=[n for n in names if os.path.isdir(os.path.join(root,n))]\n" +
-            "    for n in files:\n" +
-            "        if n.startswith('.'): continue\n" +
-            "        ext=os.path.splitext(n)[1].lower()\n" +
-            "        if ext in skip_ext: continue\n" +
-            "        full=os.path.realpath(os.path.join(root,n))\n" +
-            "        if full in seen_files: continue\n" +
-            "        seen_files.add(full)\n" +
-            "        inner=''\n" +
-            "        if ext=='.zip':\n" +
-            "            try:\n" +
-            "                z=zipfile.ZipFile(full)\n" +
-            "                inner='|'.join(i.filename for i in z.infolist() if not i.is_dir())\n" +
-            "            except Exception:\n" +
-            "                inner=''\n" +
-            "        print('FILE\\t'+sysname+'\\t'+n+'\\t'+full+'\\t'+inner)\n" +
-            "    for n in dirs:\n" +
-            "        if n.startswith('.') or n.lower() in skip_dir: continue\n" +
-            "        walk(os.path.join(root,n), sysname, depth+1)\n" +
-            "for r in list(roots)+extra:\n" +
-            "    if not os.path.isdir(r): continue\n" +
-            "    if os.path.basename(r.rstrip('/'))=='roms':\n" +
-            "        for n in os.listdir(r):\n" +
-            "            if n.startswith('.') or n.lower() in skip_dir: continue\n" +
-            "            p=os.path.realpath(os.path.join(r,n))\n" +
-            "            if os.path.isdir(p):\n" +
-            "                print('DIR\\t'+n+'\\t'+p)\n" +
-            "                walk(p, n, 0)\n" +
-            "    else:\n" +
-            "        sysname=os.path.basename(r.rstrip('/'))\n" +
-            "        print('DIR\\t'+sysname+'\\t'+r)\n" +
-            "        walk(r, sysname, 0)\n";
-
-        var roots = RomRoots(catalog);
-        var args = string.Join(" ", roots.Select(DeckClient.ShQuote));
-        return client.Execute("python3 -c " + DeckClient.ShQuote(py) + " " + args, timeoutSeconds: 60);
-    }
-
     private static IEnumerable<string> RomRoots(AppCatalog catalog)
     {
         // LibraryPaths.Load performs the one-time LaunchConfig migration. Once loaded, only the
         // selected root is authoritative; silently scanning old defaults makes Paths misleading.
-        return new[] { LibraryPaths.Current.RomsRoot }
-            .Where(r => !string.IsNullOrWhiteSpace(r) && !IsPcGameLibrary("", r));
+        return new[] { LibraryPaths.Current.RomsRoot }.Concat(LibraryPaths.Current.ScanFolders)
+            .Where(r => !string.IsNullOrWhiteSpace(r) && !IsPcGameLibrary("", r)).Distinct(StringComparer.Ordinal);
     }
 
     internal static IReadOnlyList<string> ConfiguredRootsForTests(AppCatalog catalog) =>
@@ -217,141 +164,184 @@ public static class RomScan
             (b ?? "").Trim().Replace('\\', '/').TrimEnd('/'),
             StringComparison.OrdinalIgnoreCase);
 
-    private static void ParseOutput(string output, Dictionary<string, RomSystemFolder> folders,
-        List<RomFileHit> files)
-    {
-        foreach (var raw in output.Split('\n'))
-        {
-            var line = raw.TrimEnd('\r');
-            if (line.Length == 0) continue;
-            var parts = line.Split('\t');
-            if (parts.Length < 3) continue;
-            if (parts[0].Equals("DIR", StringComparison.OrdinalIgnoreCase))
-            {
-                RememberFolder(folders, parts[1].Trim(), parts[2].Trim());
-                continue;
-            }
-            if (!parts[0].Equals("FILE", StringComparison.OrdinalIgnoreCase) || parts.Length < 4)
-                continue;
-            var sys = parts[1].Trim();
-            var name = parts[2].Trim();
-            var path = parts[3].Trim();
-            var profile = SystemCatalog.FromFolder(sys);
-            if (!RomNameCleaner.IsRomFile(name, profile)) continue;
-            var inner = parts.Length >= 5 ? parts[4].Trim() : "";
-            var innerFile = string.IsNullOrEmpty(inner)
-                ? null
-                : RomContainer.BestInnerName(inner.Split('|', StringSplitOptions.RemoveEmptyEntries),
-                    Path.GetFileNameWithoutExtension(name));
-            files.Add(new RomFileHit
-            {
-                SystemFolder = sys,
-                SystemLabel = DisplayCode(sys),
-                FileName = name,
-                FullPath = path.Replace('\\', '/'),
-                InnerFileName = string.IsNullOrEmpty(innerFile) ? null : Path.GetFileName(innerFile.Replace('\\', '/'))
-            });
-        }
-    }
-
-    private static void WalkSftp(DeckClient client, AppCatalog catalog,
-        Dictionary<string, RomSystemFolder> folders, List<RomFileHit> files)
+    private static List<ScanFile> WalkSftp(DeckClient client, IEnumerable<string> roots)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var root in RomRoots(catalog))
+        var files = new List<ScanFile>();
+        foreach (var root in roots)
+            if (client.Exists(root)) Visit(root, 0);
+        return files;
+
+        void Visit(string folder, int depth)
         {
-            if (!client.Exists(root) || !seen.Add(root)) continue;
-            var baseName = Path.GetFileName(root.TrimEnd('/'));
-            if (string.Equals(baseName, "roms", StringComparison.OrdinalIgnoreCase))
+            if (depth > 24 || !seen.Add(folder)) return;
+            var items = client.List(folder);
+            var images = items.Where(i => !i.IsDirectory && Path.GetExtension(i.Name).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png")
+                .ToLookup(i => i.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
             {
-                foreach (var item in client.List(root))
+                if (item.Name.StartsWith('.')) continue;
+                if (item.IsDirectory)
                 {
-                    if (!item.IsDirectory || SkipDirs.Contains(item.Name) || item.Name.StartsWith('.'))
-                        continue;
-                    RememberFolder(folders, item.Name, item.FullPath);
-                    WalkSftpFolder(client, item.FullPath, item.Name, 0, seen, files);
+                    if (!SkipDirs.Contains(item.Name)) Visit(item.FullPath, depth + 1);
+                    continue;
                 }
-            }
-            else
-            {
-                RememberFolder(folders, baseName, root);
-                WalkSftpFolder(client, root, baseName, 0, seen, files);
+                var ext = Path.GetExtension(item.Name).ToLowerInvariant();
+                if (!Extensions.Contains(ext)) continue;
+                var file = new ScanFile { Name = item.Name, Folder = folder, Path = item.FullPath };
+                var stem = Path.GetFileNameWithoutExtension(item.Name);
+                file.Cover = new[] { ".png", ".jpg", ".jpeg", "-cover.png", "-cover.jpg" }
+                    .SelectMany(suffix => images[stem + suffix]).FirstOrDefault()?.FullPath;
+                try
+                {
+                    if (ext is ".zip")
+                        file.Entries = client.ReadStream(item.FullPath, stream =>
+                        {
+                            using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+                            return archive.Entries.Take(512).Where(e => e.Name.Length > 0 &&
+                                !e.FullName.StartsWith("__MACOSX/")).Select(e => e.FullName).ToArray();
+                        });
+                    else if (ext is ".iso" or ".bin" or ".md" or ".rvz" or ".wia")
+                        file.Header = client.ReadStream(item.FullPath, stream =>
+                        {
+                            var bytes = new byte[320];
+                            return Convert.ToHexString(bytes, 0, stream.ReadAtLeast(bytes, 320, false));
+                        });
+                    else if (ext is ".m3u" or ".cue" or ".gdi" && client.FileLength(item.FullPath) is >= 0 and <= 131072)
+                        file.Manifest = Encoding.UTF8.GetString(client.ReadBytes(item.FullPath)).TrimStart('\uFEFF');
+                }
+                catch { /* Optional metadata. Keep unreadable images available for review. */ }
+                files.Add(file);
             }
         }
     }
 
-    private static void WalkSftpFolder(DeckClient client, string folder, string sysname, int depth,
-        HashSet<string> seen, List<RomFileHit> files)
+    internal static IReadOnlyList<RomFileHit> ResolveFiles(IEnumerable<ScanFile> files,
+        Func<string, string?>? choice = null)
     {
-        if (depth > 5 || !seen.Add(folder) || !client.Exists(folder)) return;
-        foreach (var item in client.List(folder))
+        var rows = files.DistinctBy(f => f.Path).OrderBy(f => f.Path, StringComparer.Ordinal).ToList();
+        var byPath = rows.ToDictionary(f => f.Path, StringComparer.Ordinal);
+        var references = new Dictionary<string, List<ScanFile>>();
+        var companions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in rows.Where(r => !string.IsNullOrEmpty(r.Manifest)))
         {
-            if (item.IsDirectory)
+            var ext = Path.GetExtension(file.Name).ToLowerInvariant();
+            foreach (var target in ManifestTargets(ext, file.Manifest!))
             {
-                if (SkipDirs.Contains(item.Name) || item.Name.StartsWith('.')) continue;
-                WalkSftpFolder(client, item.FullPath, sysname, depth + 1, seen, files);
-                continue;
+                var path = ResolveReference(file.Path, target);
+                if (!byPath.TryGetValue(path, out var track)) continue;
+                var trackExt = Path.GetExtension(track.Name).ToLowerInvariant();
+                if (trackExt is not (".bin" or ".img" or ".iso" or ".chd" or ".cue" or ".ccd" or ".cso")) continue;
+                if (ext != ".m3u" && trackExt is not (".bin" or ".img" or ".iso")) continue;
+                if (!references.TryGetValue(file.Path, out var refs)) references[file.Path] = refs = [];
+                refs.Add(track);
+                companions.Add(path);
             }
-            if (!RomNameCleaner.IsRomFile(item.Name, SystemCatalog.FromFolder(sysname))) continue;
-            files.Add(new RomFileHit
+        }
+
+        var hits = new List<RomFileHit>();
+        foreach (var row in rows)
+        {
+            if (companions.Contains(row.Path)) continue;
+            var ext = Path.GetExtension(row.Name).ToLowerInvariant();
+            if (ext != ".md" && !RomNameCleaner.IsRomFile(row.Name)) continue;
+            var options = SystemCatalog.Candidates(row.Name);
+            if (options.Count == 0) continue;
+            var folder = row.Folder.Split('/').Reverse().Select(SystemCatalog.FromFolder)
+                .FirstOrDefault(p => p != null && options.Contains(p));
+            var evidence = HeaderSystem(row.Header, ext);
+            if (ext == ".md" && evidence == null && folder == null) continue;
+            if (ext is ".bin" or ".img" && byPath.ContainsKey(Path.ChangeExtension(row.Path, ".cue"))) continue;
+            string? inner = null;
+            if (row.Entries != null)
             {
-                SystemFolder = sysname,
-                SystemLabel = DisplayCode(sysname),
-                FileName = item.Name,
-                FullPath = item.FullPath.Replace('\\', '/')
+                var playable = row.Entries.Where(n => SystemCatalog.Candidates(n).Any(options.Contains)).ToArray();
+                if (playable.Length == 0 && folder == null) continue;
+                var systems = playable.SelectMany(SystemCatalog.Candidates).Where(options.Contains).Distinct().ToList();
+                if (systems.Count == 1 && folder?.Id != "arcade") evidence = systems[0].Id;
+                if (folder?.Id != "arcade" && playable.Length == 1)
+                    inner = Path.GetFileName(playable[0].Replace('\\', '/'));
+            }
+            if (references.TryGetValue(row.Path, out var tracks) && ext == ".m3u")
+            {
+                var shared = options.Where(p => tracks.All(t => SystemCatalog.Candidates(t.Name).Contains(p))).ToList();
+                if (shared.Count == 1) evidence = shared[0].Id;
+            }
+            var tag = Regex.Matches(row.Name, @"[\[(]([^\])]+)[\])]").Select(m => SystemCatalog.FromFolder(m.Groups[1].Value))
+                .FirstOrDefault(p => p != null && options.Contains(p));
+            var selected = choice?.Invoke(row.Path);
+            var system = options.FirstOrDefault(p => p.Id == selected)
+                ?? options.FirstOrDefault(p => p.Id == evidence) ?? tag ?? folder
+                ?? (options.Count == 1 ? options[0] : null);
+            hits.Add(new RomFileHit
+            {
+                SystemFolder = system?.Id ?? Review,
+                SystemLabel = system == null ? "Needs review" : DisplayCode(system.Id),
+                FileName = row.Name, FullPath = row.Path, InnerFileName = inner, CoverPath = row.Cover, LocalTitle = row.Title
             });
         }
+        return hits;
     }
 
-    private static List<RomFileHit> DropCompanions(List<RomFileHit> files)
+    internal static IEnumerable<string> ManifestTargets(string ext, string manifest)
     {
-        var byDir = files.GroupBy(f => DeckClient.Parent(f.FullPath), StringComparer.OrdinalIgnoreCase);
-        var kept = new List<RomFileHit>();
-        foreach (var dir in byDir)
+        foreach (var line in manifest.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var names = new HashSet<string>(dir.Select(f => f.FileName), StringComparer.OrdinalIgnoreCase);
-            var hasM3u = names.Any(n => n.EndsWith(".m3u", StringComparison.OrdinalIgnoreCase));
-            var hasCue = names.Any(n => n.EndsWith(".cue", StringComparison.OrdinalIgnoreCase));
-            foreach (var file in dir)
+            if (line.StartsWith('#')) continue;
+            var target = ext switch
             {
-                var ext = Path.GetExtension(file.FileName);
-                var stem = Path.GetFileNameWithoutExtension(file.FileName);
-                if (hasM3u && !ext.Equals(".m3u", StringComparison.OrdinalIgnoreCase) &&
-                    (DiscCompanions.Contains(ext) ||
-                     ext.Equals(".chd", StringComparison.OrdinalIgnoreCase) ||
-                     ext.Equals(".cue", StringComparison.OrdinalIgnoreCase)))
-                    continue;
-                if (DiscCompanions.Contains(ext) &&
-                    (names.Contains(stem + ".cue") || names.Contains(stem + ".m3u") ||
-                     (hasCue && TrackName.IsMatch(stem))))
-                    continue;
-                if (ext.Equals(".chd", StringComparison.OrdinalIgnoreCase) && names.Contains(stem + ".m3u"))
-                    continue;
-                if (TrackName.IsMatch(stem) && (hasCue || hasM3u))
-                    continue;
-                kept.Add(file);
-            }
+                ".cue" => Regex.Match(line, @"^FILE\s+(.+)\s+\S+$", RegexOptions.IgnoreCase).Groups[1].Value,
+                ".gdi" => Regex.Match(line, @"^\d+\s+\d+\s+\d+\s+\d+\s+(.+)\s+\d+$").Groups[1].Value,
+                ".m3u" => line,
+                _ => ""
+            };
+            if (target.Length > 0) yield return target.Trim('"');
         }
-        return kept;
     }
 
-    private static string GroupKey(RomFileHit f)
+    private static string ResolveReference(string manifest, string target)
     {
-        if (KeepSeparate(f))
-            return "solo|" + f.FullPath.Replace('\\', '/');
-        return SystemId(f.SystemFolder) + "|" + StemKey(f.FileName);
+        var parts = new List<string>();
+        var path = target.StartsWith('/') ? target : DeckClient.Parent(manifest) + "/" + target;
+        foreach (var part in path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == ".") continue;
+            if (part == "..")
+            {
+                if (parts.Count > 0) parts.RemoveAt(parts.Count - 1);
+            }
+            else parts.Add(part);
+        }
+        return "/" + string.Join("/", parts);
     }
 
-    private static bool KeepSeparate(RomFileHit f) =>
-        StoreGame.LooksLikeTranslation(f.FileName) || RomHackLog.TryGet(f.FullPath, out _);
-
-    private static string SystemId(string folder) =>
-        SystemCatalog.FromFolder(folder)?.Id ?? folder.Trim().ToLowerInvariant();
-
-    private static string StemKey(string fileName)
+    private static string? HeaderSystem(string? header, string ext)
     {
-        var stem = Path.GetFileNameWithoutExtension(fileName);
-        stem = TitleId.Replace(stem, "");
-        return StoreGame.FoldTitle(RomNameCleaner.Clean(stem));
+        if (string.IsNullOrWhiteSpace(header)) return null;
+        var data = Convert.FromHexString(header);
+        if (ext == ".iso" && data.Length >= 32)
+        {
+            if (data.AsSpan(24, 4).SequenceEqual(new byte[] { 0x5D, 0x1C, 0x9E, 0xA3 })) return "wii";
+            if (data.AsSpan(28, 4).SequenceEqual(new byte[] { 0xC2, 0x33, 0x9F, 0x3D })) return "gc";
+            if (data.AsSpan().StartsWith("SEGA SEGASATURN"u8)) return "saturn";
+        }
+        if (ext is ".rvz" or ".wia" && data.Length >= 76 &&
+            (data.AsSpan().StartsWith("RVZ"u8) || data.AsSpan().StartsWith("WIA"u8)))
+            return System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(72)) switch
+            {
+                1 => "gc", 2 => "wii", _ => null
+            };
+        if (ext is ".md" or ".bin" && data.Length >= 260 && data.AsSpan(256, 4).SequenceEqual("SEGA"u8))
+            return "genesis";
+        return null;
     }
+
+    // Only collapse alternate formats of the same stem in the same folder. Preserve
+    // editions, disc numbers, user patches and identically named games on other systems.
+    public static IEnumerable<RomFileHit> PickPrimary(IEnumerable<RomFileHit> files) =>
+        files.GroupBy(f => f.SystemFolder == Review || RomHackLog.TryGet(f.FullPath, out _)
+                ? (f.SystemFolder, f.FullPath)
+                : (f.SystemFolder, Path.ChangeExtension(f.FullPath, null)))
+            .Select(g => g.OrderBy(f => RomNameCleaner.Rank(Path.GetExtension(f.FileName)))
+                .ThenBy(f => f.FullPath, StringComparer.Ordinal).First());
 }

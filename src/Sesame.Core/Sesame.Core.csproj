@@ -18,6 +18,14 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\Sesame.Windows\Data\catalog.json" LogicalName="Sesame.catalog.json" />
+    <EmbeddedResource Include="..\Sesame.Windows\Data\recomps.json" LogicalName="Sesame.recomps.json" />
+    <EmbeddedResource Include="..\Sesame.Windows\Data\native-ports.json" LogicalName="Sesame.native-ports.json" />
+    <EmbeddedResource Include="..\Sesame.Windows\Data\recomp-directory.json" LogicalName="Sesame.recomp-directory.json" />
+    <EmbeddedResource Include="..\Sesame.Windows\Data\linux-gamecontrollers.txt" LogicalName="Sesame.linux-gamecontrollers.txt" />
+    <EmbeddedResource Include="..\Sesame.Windows\Scripts\recomp.py" LogicalName="Sesame.recomp.py" />
+    <EmbeddedResource Include="..\Sesame.Windows\Scripts\sesame-pads.py" LogicalName="Sesame.sesame-pads.py" />
+    <EmbeddedResource Include="..\Sesame.Windows\Scripts\steam-input.py" LogicalName="Sesame.steam-input.py" />
+    <EmbeddedResource Include="..\Sesame.Windows\Scripts\rom-scan.py" LogicalName="Sesame.rom-scan.py" />
     <EmbeddedResource Include="..\Sesame.Windows\Scripts\extra-scan.py" LogicalName="Sesame.extra-scan.py" />
     <EmbeddedResource Include="..\Sesame.Windows\Scripts\sesame-dolphin.sh" LogicalName="Sesame.sesame-dolphin.sh" />
     <EmbeddedResource Include="..\Sesame.Windows\Scripts\sesame-dolphin-cfg.py" LogicalName="Sesame.sesame-dolphin-cfg.py" />
@@ -34,8 +42,8 @@
   <ItemGroup>
     <PackageReference Include="SSH.NET" Version="2026.0.0" />
     <PackageReference Include="SharpCompress" Version="0.48.0" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing" Version="2.1.7" />
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="2.88.9" />
     <PackageReference Include="System.IO.FileSystem.AccessControl" Version="5.0.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>

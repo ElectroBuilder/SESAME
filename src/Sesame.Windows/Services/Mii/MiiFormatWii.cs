@@ -108,7 +108,7 @@ public sealed class MiiFormatWii : IMiiFormat
             (int)Bits(header, 1, 4),
             (int)Bits(hair, 9, 7),
             (int)Bits(hair, 6, 3),
-            (int)Bits(eye, 16, 3))
+            (int)Bits(eye, 13, 3))
         {
             Height = record[22],
             Build = record[23],
@@ -117,6 +117,7 @@ public sealed class MiiFormatWii : IMiiFormat
             FaceColor = (int)Bits(face, 10, 3),
             FaceMakeup = (int)Bits(face, 6, 4),
             EyebrowType = (int)Bits(brow, 27, 5),
+            EyebrowRotate = (int)Bits(brow, 22, 5),
             EyebrowColor = (int)Bits(brow, 13, 3),
             EyebrowScale = (int)Bits(brow, 9, 4),
             EyebrowPosition = (int)Bits(brow, 4, 5),
@@ -126,7 +127,7 @@ public sealed class MiiFormatWii : IMiiFormat
             EyeColor = (int)Bits(eye, 13, 3),
             EyeRotate = (int)Bits(eye, 21, 5),
             EyeSpacing = (int)Bits(eye, 5, 4),
-            EyePosition = (int)Bits(eye, 0, 5),
+            EyePosition = (int)Bits(eye, 16, 5),
             NoseType = (int)Bits(U16(record, 0x2C), 12, 4),
             NoseScale = (int)Bits(U16(record, 0x2C), 8, 4),
             NosePosition = (int)Bits(U16(record, 0x2C), 3, 5),
@@ -168,6 +169,7 @@ public sealed class MiiFormatWii : IMiiFormat
             ValidateRange(appearance.FaceColor, 0, 5, "Face colour");
             ValidateRange(appearance.FaceMakeup, 0, 11, "Face makeup");
             ValidateRange(appearance.EyebrowType, 0, 23, "Eyebrow type");
+            ValidateRange(appearance.EyebrowRotate, 0, 31, "Brow rotation");
             ValidateRange(appearance.EyebrowColor, 0, 7, "Eyebrow colour");
             ValidateRange(appearance.EyebrowScale, 0, 15, "Eyebrow scale");
             ValidateRange(appearance.EyebrowPosition, 0, 31, "Eyebrow position");
@@ -224,6 +226,7 @@ public sealed class MiiFormatWii : IMiiFormat
         var hairAdvanced = SetBits(U16(editable, 0x22), 5, 1, (uint)appearance.HairFlip);
         WriteU16(editable, 0x22, (ushort)hairAdvanced);
         var brow = SetBits(U32(editable, 0x24), 27, 5, (uint)appearance.EyebrowType);
+        brow = SetBits(brow, 22, 5, (uint)appearance.EyebrowRotate);
         brow = SetBits(brow, 13, 3, (uint)appearance.EyebrowColor);
         brow = SetBits(brow, 9, 4, (uint)appearance.EyebrowScale);
         brow = SetBits(brow, 4, 5, (uint)appearance.EyebrowPosition);
@@ -233,7 +236,7 @@ public sealed class MiiFormatWii : IMiiFormat
         eye = SetBits(eye, 21, 5, (uint)appearance.EyeRotate);
         eye = SetBits(eye, 9, 4, (uint)appearance.EyeScale);
         eye = SetBits(eye, 5, 4, (uint)appearance.EyeSpacing);
-        eye = SetBits(eye, 0, 5, (uint)appearance.EyePosition);
+        eye = SetBits(eye, 16, 5, (uint)appearance.EyePosition);
         WriteU32(editable, 0x28, eye);
         var nose = SetBits(U16(editable, 0x2C), 12, 4, (uint)appearance.NoseType);
         nose = SetBits(nose, 8, 4, (uint)appearance.NoseScale);
@@ -317,8 +320,8 @@ public sealed class MiiFormatWii : IMiiFormat
         record[22] = 64;
         record[23] = 64;
         ids.CopyTo(record, 24);
-        WriteU32(record, 0x24, (4u << 9) | (10u << 4) | 2u);
-        WriteU32(record, 0x28, (12u << 16) | (4u << 9) | (2u << 5));
+        WriteU32(record, 0x24, (6u << 22) | (4u << 9) | (10u << 4) | 2u);
+        WriteU32(record, 0x28, (4u << 21) | (12u << 16) | (4u << 9) | (2u << 5));
         WriteU16(record, 0x2C, (ushort)((4 << 8) | (9 << 3)));
         WriteU16(record, 0x2E, (ushort)((4 << 5) | 13));
         WriteU16(record, 0x30, (ushort)((4 << 5) | 10));

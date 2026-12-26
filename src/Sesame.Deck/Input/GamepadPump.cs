@@ -5,12 +5,12 @@ namespace Sesame.Deck.Input;
 
 public enum PadAction
 {
-    Up, Down, Left, Right, Confirm, Back, Menu, PrevTab, NextTab
+    Up, Down, Left, Right, Confirm, Back, Menu, PrevTab, NextTab, Native, Gamepads, Projects, CheckPads
 }
 
 /// <summary>
 /// Keyboard always works (Steam Input can map the Deck controls to keys).
-/// On Linux, /dev/input/js0 is also read when Steam is not grabbing the pad.
+/// On Linux use hot-pluggable SDL pads with legacy joystick fallback.
 /// </summary>
 public sealed class GamepadPump : IDisposable
 {
@@ -46,6 +46,11 @@ public sealed class GamepadPump : IDisposable
 
     private void ReadJoystick(CancellationToken ct)
     {
+        try
+        {
+            if (SdlGamepads.Run(ct, action => Dispatcher.UIThread.Post(() => _onAction(action)))) return;
+        }
+        catch (Exception ex) { Debug.WriteLine("SDL input unavailable: " + ex.Message); }
         foreach (var path in new[] { "/dev/input/js0", "/dev/input/js1" })
         {
             try
@@ -58,6 +63,7 @@ public sealed class GamepadPump : IDisposable
                     if (n < 8) break;
                     var value = BitConverter.ToInt16(buf, 4);
                     var type = buf[6];
+                    if ((type & 0x80) != 0) continue; // Initial state on connection is not a button press.
                     var number = buf[7];
                     PadAction? action = null;
                     if ((type & 0x01) != 0 && value != 0)
@@ -66,6 +72,8 @@ public sealed class GamepadPump : IDisposable
                         {
                             0 => PadAction.Confirm,
                             1 => PadAction.Back,
+                            2 => PadAction.Native,
+                            3 => PadAction.Gamepads,
                             6 => PadAction.Menu,
                             7 => PadAction.Menu,
                             4 => PadAction.PrevTab,

@@ -17,20 +17,24 @@
     </UserControl.Resources>
     <Grid Background="{DynamicResource Bg}">
     <DockPanel>
-        <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAlt}"
-                BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="8,6">
-            <StackPanel Orientation="Horizontal">
-                <Button Content="Scan" Click="Scan_Click"
-                        ToolTip="Read ROMs, Hydra games and apps on the Deck"/>
-                <Button Content="Optimize" Style="{StaticResource AccentButton}"
-                        Click="OptimizeSelected_Click"
-                        ToolTip="Write shortcuts, artwork, category and FPS for Steam Game Mode"/>
-                <Button Content="Choose launch" Click="PickLaunch_Click"
-                        ToolTip="When the same app was found more than once, pick the launch to keep."/>
-                <ComboBox x:Name="SystemFilter" Width="180" Margin="8,0,8,0"
-                          SelectionChanged="Filter_Changed"/>
-                <TextBox x:Name="SearchBox" Width="220" KeyDown="Search_KeyDown"
-                         ToolTip="Filter by name"/>
+        <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="16,12">
+            <StackPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Sync to Steam…" Margin="0" Style="{StaticResource AccentButton}" Click="OptimizeSelected_Click"/>
+                    <Button x:Name="FillButton" DockPanel.Dock="Right" Content="Find covers" Click="Fill_Click" ToolTip="Find missing covers in the current view"/>
+                    <Button DockPanel.Dock="Right" Content="Scan" Click="Scan_Click"/>
+                    <Button DockPanel.Dock="Right" Content="Add games…" Click="Import_Click"/>
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Text="Search" Foreground="{DynamicResource Muted}" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="SystemFilter" DockPanel.Dock="Right" Width="155" Margin="0,0,12,0" SelectionChanged="Filter_Changed"/>
+                    <ComboBox x:Name="StateFilter" DockPanel.Dock="Right" Width="145" Margin="0,0,8,0" SelectionChanged="Filter_Changed"/>
+                    <TextBox x:Name="SearchBox" KeyDown="Search_KeyDown" Margin="0,0,8,0" ToolTip="Title, platform, path or emulator"/>
+                </DockPanel>
+                <DockPanel Margin="0,10,0,0">
+                    <Button DockPanel.Dock="Right" Content="Select visible" Click="SelectVisible_Click" Padding="10,4" ToolTip="Select only ready titles in this view"/>
+                    <Button DockPanel.Dock="Right" Content="Clear selection" Click="ClearSelection_Click" Padding="10,4"/>
+                    <Button DockPanel.Dock="Right" x:Name="RecompButton" Content="Recomps" Click="Recomps_Click" Padding="10,4"/>
+                    <TextBlock x:Name="Summary" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+                </DockPanel>
             </StackPanel>
         </Border>
 
@@ -40,12 +44,12 @@
 
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*" MinWidth="350"/>
                 <ColumnDefinition Width="6"/>
-                <ColumnDefinition Width="760"/>
+                <ColumnDefinition Width="0.94*" MinWidth="435"/>
             </Grid.ColumnDefinitions>
 
-            <ListView x:Name="GameList" Grid.Column="0" BorderThickness="0"
+            <ListView x:Name="GameList" VirtualizingPanel.VirtualizationMode="Recycling" Grid.Column="0" BorderThickness="0"
                       SelectionChanged="Game_Changed"
                       SelectionMode="Extended">
                 <ListView.View>
@@ -58,8 +62,8 @@
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
                                     <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                              IsEnabled="{Binding CanSelect}"
-                                              ToolTip="Include in Optimize"/>
+                                              IsEnabled="{Binding CanInclude}"
+                                              ToolTip="Include when syncing to Steam"/>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
@@ -69,43 +73,57 @@
                                     <ToggleButton IsChecked="{Binding OptimizeLocked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                   Content="{Binding LockGlyph}"
                                                   FontFamily="Segoe MDL2 Assets"
-                                                  Width="28" Height="24" Padding="0"
+                                                  Width="24" Height="24" Padding="0" Background="{DynamicResource PanelAlt}"
+                                                  Foreground="{DynamicResource Muted}" BorderBrush="{DynamicResource Border}"
                                                   FontSize="12"
-                                                  ToolTip="Lock — keep this title unchanged and skip Optimize"/>
+                                                  ToolTip="Lock — keep this title unchanged and skip sync"/>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
                         <GridViewColumn Header="" Width="48">
                             <GridViewColumn.CellTemplate>
                                 <DataTemplate>
-                                    <Image Source="{Binding Cover}" Width="36" Height="54" Stretch="Uniform"/>
+                                    <Border Width="36" Height="54" Background="{DynamicResource PanelAlt}" CornerRadius="5">
+                                        <Grid>
+                                            <TextBlock Text="{Binding CoverCode}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource Accent}" FontWeight="SemiBold" FontSize="10"/>
+                                            <Image Source="{Binding Cover}" Stretch="Uniform"/>
+                                        </Grid>
+                                    </Border>
                                 </DataTemplate>
                             </GridViewColumn.CellTemplate>
                         </GridViewColumn>
-                        <GridViewColumn Header="Name" Width="200"
-                                        DisplayMemberBinding="{Binding DisplayName}"/>
-                        <GridViewColumn Header="System" Width="120"
-                                        DisplayMemberBinding="{Binding SystemName}"/>
-                        <GridViewColumn Header="Emulator" Width="130"
-                                        DisplayMemberBinding="{Binding EmulatorName}"/>
-                        <GridViewColumn Header="Kind" Width="70"
-                                        DisplayMemberBinding="{Binding KindText}"/>
-                        <GridViewColumn Header="Tags" Width="140"
-                                        DisplayMemberBinding="{Binding TagsText}"/>
-                        <GridViewColumn Header="Category" Width="140"
-                                        DisplayMemberBinding="{Binding Category}"/>
-                        <GridViewColumn Header="FPS" Width="70"
-                                        DisplayMemberBinding="{Binding FpsText}"/>
-                        <GridViewColumn Header="Steam" Width="70"
-                                        DisplayMemberBinding="{Binding SteamText}"/>
-                        <GridViewColumn Header="Artwork" Width="100"
-                                        DisplayMemberBinding="{Binding ArtworkText}"/>
-                        <GridViewColumn Header="Status" Width="120"
-                                        DisplayMemberBinding="{Binding Status}"/>
+                        <GridViewColumn Header="Name" Width="214">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel ToolTip="{Binding RomPath}" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding SystemName}" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn Header="Status" Width="145">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding LibraryStatus}" Foreground="{DynamicResource Accent}"/>
+                                        <TextBlock Text="{Binding ArtworkText}" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn Header="Launcher" Width="125" DisplayMemberBinding="{Binding LaunchLabel}"/>
+                        <GridViewColumn Header="Tags" Width="110" DisplayMemberBinding="{Binding TagsText}"/>
+                        <GridViewColumn Header="Category" Width="130" DisplayMemberBinding="{Binding Category}"/>
+                        <GridViewColumn Header="FPS" Width="70" DisplayMemberBinding="{Binding FpsText}"/>
                     </GridView>
                 </ListView.View>
             </ListView>
 
+            <TextBlock x:Name="EmptyMessage" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Muted}" TextWrapping="Wrap" MaxWidth="300" TextAlignment="Center"
+                       Text="Connect and scan to see your titles here."/>
             <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="{DynamicResource Bg}"/>
 
             <Grid Grid.Column="2" Background="{DynamicResource Panel}">
@@ -115,18 +133,18 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <Grid Margin="10,10,10,8">
+                <Grid x:Name="ArtworkGrid" Margin="10,10,10,8">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="140"/>
+                        <ColumnDefinition Width="112"/>
                         <ColumnDefinition Width="8"/>
                         <ColumnDefinition Width="3.1*"/>
                         <ColumnDefinition Width="8"/>
                         <ColumnDefinition Width="2.14*"/>
                     </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="128"/>
+                        <RowDefinition Height="96"/>
                         <RowDefinition Height="8"/>
-                        <RowDefinition Height="74"/>
+                        <RowDefinition Height="64"/>
                     </Grid.RowDefinitions>
 
                     <Border Grid.RowSpan="3" CornerRadius="6"
@@ -201,22 +219,44 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <TextBlock Text="Display name" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-                        <TextBlock Grid.Column="2" Text="SteamGridDB search name"
+                        <TextBlock Grid.Column="2" Text="Cover search"
                                    Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
                         <TextBox x:Name="NameBox" Grid.Row="1" LostFocus="Name_LostFocus"
                                  ToolTip="Display name in Steam"/>
                         <TextBox x:Name="QueryBox" Grid.Row="1" Grid.Column="2" LostFocus="Name_LostFocus"
                                  ToolTip="Change the search name if the wrong game is found"/>
                         <Button x:Name="SearchArtBtn" Grid.Row="1" Grid.Column="3" Content="Search" Click="SearchArt_Click" Margin="8,0,0,0"/>
-                        <CheckBox x:Name="MaskBox" Grid.Row="1" Grid.Column="4" Content="Category masks"
+                        <CheckBox x:Name="MaskBox" Grid.Row="1" Grid.Column="4" Content="Masks"
                                   Margin="8,0,0,0" Checked="Mask_Changed" Unchecked="Mask_Changed"
                                   ToolTip="Master switch. Per platform you set masks in Settings → Covers. Hydra is off by default."/>
                     </Grid>
-                    <TextBlock x:Name="MetaText" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                    <TextBlock x:Name="NoteText" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <DockPanel Margin="0,8,0,0">
+                        <Button x:Name="LaunchButton" DockPanel.Dock="Right" Content="Choose launch" Click="PickLaunch_Click" Padding="8,4"/>
+                        <StackPanel x:Name="PlatformPanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+                            <ComboBox x:Name="PlatformChoice" Width="138" DisplayMemberPath="Name" Margin="0,0,6,0"/>
+                            <Button Content="Set system" Click="SetPlatform_Click" Padding="8,4"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="MetaText" Foreground="{DynamicResource Accent}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="SourcePath" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontSize="11"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock x:Name="RecompInfo" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,5,0,0"/>
+                    <WrapPanel>
+                        <CheckBox x:Name="NativeBox" Content="Use native recomp on sync" Click="LaunchMode_Click" Margin="0,4,16,0"/>
+                        <CheckBox x:Name="GamepadsBox" Content="Automatic gamepads (Steam Input)" Click="LaunchMode_Click" Margin="0,4,0,0"/>
+                        <Button x:Name="CheckPads" Content="Check Deck controllers" Click="CheckPads_Click" Padding="8,3" Margin="8,4,0,0"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="PadReport" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Muted}"/>
+                    <TextBlock x:Name="NoteText" MaxHeight="38" Foreground="{DynamicResource Warn}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>
 
                 <TabControl x:Name="ArtTabs" Grid.Row="2" Margin="10,0,10,6">
+                    <TabControl.Resources>
+                        <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+                            <Setter Property="Padding" Value="12,7"/>
+                        </Style>
+                    </TabControl.Resources>
                     <TabItem Header="Cover">
                         <ListBox x:Name="CoverList" BorderThickness="0" Background="{DynamicResource PanelAlt}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"

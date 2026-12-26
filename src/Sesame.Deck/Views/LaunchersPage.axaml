@@ -32,8 +32,8 @@
       <Border Grid.Row="0" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}"
               BorderThickness="1" CornerRadius="6" Padding="16">
         <Grid ColumnDefinitions="*,16,*" RowDefinitions="Auto,Auto,Auto,Auto">
-          <TextBlock Text="roms  ({roms})" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-          <TextBox x:Name="RomsBox" Grid.Row="1" LostFocus="Layout_Changed"/>
+          <TextBlock Text="Main ROM folder · edit under Paths" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+          <TextBox x:Name="RomsBox" IsReadOnly="True" Grid.Row="1" LostFocus="Layout_Changed"/>
           <TextBlock Grid.Column="2" Text="flatpak  ({flatpak})" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
           <TextBox x:Name="FlatpakBox" Grid.Row="1" Grid.Column="2" LostFocus="Layout_Changed"/>
           <TextBlock Grid.Row="2" Text="Launchers folder  ({launchers})"
@@ -44,7 +44,7 @@
           <TextBox x:Name="ToolsBox" Grid.Row="3" Grid.Column="2" LostFocus="Layout_Changed"/>
         </Grid>
       </Border>
-      <Grid Grid.Row="2" ColumnDefinitions="240,12,*">
+      <Grid Grid.Row="2" ColumnDefinitions="168,12,*">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Text="Consoles" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
           <ListBox x:Name="SystemList" DisplayMemberBinding="{Binding Name}"

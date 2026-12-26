@@ -7,6 +7,8 @@ namespace Sesame;
 public sealed class DashboardStats
 {
     public bool Connected { get; init; }
+    public int ReviewCount { get; init; }
+    public List<object> Covers { get; init; } = [];
     public int FileCount { get; init; }
     public string Folder { get; init; } = "";
     public int AppCount { get; init; }
@@ -22,6 +24,7 @@ public sealed class DashboardStats
 public partial class DashboardView : UserControl
 {
     public event Action<string>? OpenTab;
+    public event Action<int>? ReviewRequested;
     public event Action? ScanRequested;
     public event Action? OptimizeRequested;
     public event Action? SettingsRequested;
@@ -36,50 +39,29 @@ public partial class DashboardView : UserControl
 
     public void UpdateStats(DashboardStats stats)
     {
-        VersionLabel.Text = AppVersion.Label;
-        if (!stats.Connected)
-        {
-            HintText.Text = "Connect to the Steam Deck first. Scan apps and games when you are ready; Files stays usable.";
-            SetTile(FilesCount, FilesDetail, "—", "Connect to browse folders");
-            SetTile(AppsCount, AppsDetail, "—", "Native Deck apps");
-            AppsExtra.Text = "";
-            SetTile(GamesCount, GamesDetail, "—", "ROMs and games you added");
-            SetTile(OptimizeCount, OptimizeDetail, "—", "Shortcuts, covers and collections");
-            OptimizeExtra.Text = "";
-            SetTile(StoreCount, StoreDetail, "—", "Mods, packs and ROM hacks");
-            if (_release is null)
-                UpdateStatus.Text = "Connect optional — check for updates anytime.";
-            return;
-        }
-
-        HintText.Text = "Scan apps and games, then Optimize to write Steam shortcuts and artwork.";
-        var folder = string.IsNullOrWhiteSpace(stats.Folder) ? "the Deck" : stats.Folder;
-        SetTile(FilesCount, FilesDetail, stats.FileCount.ToString(), stats.FileCount + " items in " + folder);
-        SetTile(AppsCount, AppsDetail,
-            stats.AppCount.ToString(),
-            stats.AppCount == 0 ? "Scan to find native apps" : stats.AppCount + " native apps");
-        AppsExtra.Text = stats.AppCount > 0 ? "Flatpak and desktop launches" : "";
-        SetTile(GamesCount, GamesDetail,
-            stats.GameCount.ToString(),
-            stats.GameCount == 0 ? "Scan to list ROMs" : stats.GameCount + " games in the library");
-        var opt = stats.OptimizeCount == 0
-            ? "Scan to load titles for Steam"
-            : stats.InSteamCount + " in Steam · " + stats.SelectedCount + " selected";
-        SetTile(OptimizeCount, OptimizeDetail, stats.OptimizeCount.ToString(), opt);
-        var extras = new List<string>();
-        if (stats.LockedCount > 0) extras.Add(stats.LockedCount + " locked");
-        if (stats.MissingArtworkCount > 0) extras.Add(stats.MissingArtworkCount + " missing art");
-        OptimizeExtra.Text = string.Join(" · ", extras);
-        SetTile(StoreCount, StoreDetail, stats.StoreCount.ToString(),
-            stats.StoreCount == 0 ? "Browse mods and packs" : stats.StoreCount + " catalog titles");
+        var on = stats.Connected;
+        string Count(int n) => on ? n.ToString() : "—";
+        Eyebrow.Text = on ? "STEAM DECK    /    CONNECTED" : "STEAM DECK    /    OFFLINE";
+        Headline.Text = on && stats.OptimizeCount > 0 ? $"{stats.OptimizeCount} titles" : "Your game library";
+        HintText.Text = !on ? "Choose a session and connect your Deck. SESAME can find games and covers even when several systems share a folder."
+            : stats.OptimizeCount == 0 ? "Open Files and add a folder to your library, or scan the folders in Settings → Paths."
+            : $"{stats.SelectedCount} selected for Steam. Review uncertain matches or sync the selection. Your game files stay in place.";
+        SteamCount.Text = Count(stats.InSteamCount);
+        MissingCount.Text = Count(stats.MissingArtworkCount);
+        ReviewCount.Text = Count(stats.ReviewCount);
+        FilesCount.Text = Count(stats.FileCount);
+        AppsCount.Text = Count(stats.AppCount);
+        GamesCount.Text = Count(stats.GameCount);
+        StoreCount.Text = stats.StoreCount > 0 ? stats.StoreCount.ToString() : "";
+        ScanButton.IsEnabled = on;
+        ApplyButton.IsEnabled = on && stats.SelectedCount > 0;
+        Shelf.ItemsSource = on ? stats.Covers : null;
+        Brand.Visibility = on && stats.Covers.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private static void SetTile(TextBlock count, TextBlock detail, string value, string text)
-    {
-        count.Text = value;
-        detail.Text = text;
-    }
-
+    private void Steam_Click(object sender, RoutedEventArgs e) => ReviewRequested?.Invoke(4);
+    private void Review_Click(object sender, RoutedEventArgs e) => ReviewRequested?.Invoke(1);
+    private void Missing_Click(object sender, RoutedEventArgs e) => ReviewRequested?.Invoke(2);
     private void Scan_Click(object sender, RoutedEventArgs e) => ScanRequested?.Invoke();
     private void Optimize_Click(object sender, RoutedEventArgs e) => OptimizeRequested?.Invoke();
     private void Files_Click(object sender, RoutedEventArgs e) => OpenTab?.Invoke("files");

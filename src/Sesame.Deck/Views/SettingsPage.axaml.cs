@@ -15,7 +15,8 @@ public partial class SettingsPage : UserControl
     public SettingsPage()
     {
         InitializeComponent();
-        Loaded += (_, _) => BindAll();
+        BindAll();
+        InitGuide();
     }
 
     public void BindAll()
@@ -31,7 +32,7 @@ public partial class SettingsPage : UserControl
         KeyBox.Text = "";
         KeyStatus.Text = OptimizerSettings.HasSteamGridDb
             ? "A key is stored securely. Type something only to replace it."
-            : "No key yet. Create one on steamgriddb.com and paste it here.";
+            : "Steam and Libretro are available without a key.";
         DataIntro.Text =
             "Everything lives in " + AppDataPaths.Root +
             ", readable only for this user. SSH and API keys are stored in secrets/ and never go in JSON. The library cache is per Steam Deck: a scan reads this machine live (ROMs, Hydra, apps).";
@@ -42,12 +43,19 @@ public partial class SettingsPage : UserControl
         _loading = false;
     }
 
-    public void CommitLaunchers() => Launchers.Commit();
+    public bool CommitLaunchers()
+    {
+        try { Launchers.Commit(); return true; }
+        catch (Exception ex) { LibraryStatus.Text = ex.Message; return false; }
+    }
 
     private void BindLibrary()
     {
         var paths = LibraryPaths.Current;
         RomsRootBox.Text = paths.RomsRoot;
+        ExtraFoldersBox.Text = string.Join(Environment.NewLine, paths.ScanFolders);
+        AutoScanBox.IsChecked = paths.AutoScan;
+        AutoCoversBox.IsChecked = paths.AutoCovers;
         HydraRootBox.Text = paths.HydraRoot;
         LutrisRootBox.Text = paths.LutrisRoot;
         OtherGamesBox.Text = paths.OtherGamesRoot;
@@ -62,6 +70,7 @@ public partial class SettingsPage : UserControl
         BindEmulatorPaths("pcsx2", Pcsx2UserBox, Pcsx2TexturesBox, Pcsx2ModsBox, Pcsx2SavesBox,
             Pcsx2UserEffective, Pcsx2TexturesEffective, Pcsx2ModsEffective, Pcsx2SavesEffective);
         BindSwitchPaths();
+        _savedPaths = PathState();
     }
 
     private static void BindEmulatorPaths(
@@ -205,7 +214,7 @@ public partial class SettingsPage : UserControl
             return;
         OptimizerSettings.ClearKey();
         KeyBox.Text = "";
-        KeyStatus.Text = "No key yet. Create one on steamgriddb.com and paste it here.";
+        KeyStatus.Text = "Steam and Libretro are available without a key.";
     }
 
     private void OpenKeyLink_Click(object? sender, RoutedEventArgs e)
@@ -220,38 +229,136 @@ public partial class SettingsPage : UserControl
         catch { /* browser is optional */ }
     }
 
-    private void SaveLibrary_Click(object? sender, RoutedEventArgs e)
+    private string _savedPaths = "";
+    private DeckClient _client => DeckSession.Current.Client;
+    private TextBox[] PathFields => [RomsRootBox, HydraRootBox, LutrisRootBox, OtherGamesBox,
+        DolphinUserBox, DolphinTexturesBox, DolphinModsBox, DolphinSavesBox,
+        DuckStationUserBox, DuckStationTexturesBox, DuckStationModsBox, DuckStationSavesBox,
+        Pcsx2UserBox, Pcsx2TexturesBox, Pcsx2ModsBox, Pcsx2SavesBox];
+
+    private string PathState() => System.Text.Json.JsonSerializer.Serialize(new
     {
-        LibraryPaths.Current.RomsRoot = RomsRootBox.Text?.Trim() ?? "";
-        LibraryPaths.Current.HydraRoot = HydraRootBox.Text?.Trim() ?? "";
-        LibraryPaths.Current.LutrisRoot = LutrisRootBox.Text?.Trim() ?? "";
-        LibraryPaths.Current.OtherGamesRoot = OtherGamesBox.Text?.Trim() ?? "";
-        LibraryPaths.Current.UseEden = UseEdenBox.IsChecked == true;
-        LibraryPaths.Current.UseYuzu = UseYuzuBox.IsChecked == true;
-        LibraryPaths.Current.UseRyujinx = UseRyujinxBox.IsChecked == true;
-        LibraryPaths.Current.UseCitron = UseCitronBox.IsChecked == true;
-        SaveEmulatorOverrides("dolphin", DolphinUserBox, DolphinTexturesBox, DolphinModsBox, DolphinSavesBox);
-        SaveEmulatorOverrides("duckstation", DuckStationUserBox, DuckStationTexturesBox, DuckStationModsBox, DuckStationSavesBox);
-        SaveEmulatorOverrides("pcsx2", Pcsx2UserBox, Pcsx2TexturesBox, Pcsx2ModsBox, Pcsx2SavesBox);
-        LibraryPaths.Save();
+        Paths = PathFields.Select(b => b.Text), Extra = ExtraFoldersBox.Text,
+        Scan = AutoScanBox.IsChecked, Covers = AutoCoversBox.IsChecked,
+        Eden = UseEdenBox.IsChecked, Yuzu = UseYuzuBox.IsChecked, Ryujinx = UseRyujinxBox.IsChecked, Citron = UseCitronBox.IsChecked
+    });
+
+    private void InitGuide()
+    {
+
+        SettingQuery.TextChanged += (_, _) => FilterSections();
+        SettingNav.SelectionChanged += (_, _) => ShowSection();
+        FilterSections();
+        DetectButton.IsEnabled = _client?.IsConnected == true;
+    }
+
+    private void FilterSections()
+    {
+        var sections = SettingsGuide.Find(SettingQuery.Text);
+        SettingNav.ItemsSource = sections;
+        SettingNav.SelectedIndex = sections.Count == 0 ? -1 : 0;
+        ShowSection();
+    }
+
+    private void ShowSection()
+    {
+        var section = SettingNav.SelectedItem as SettingsSection;
+        SettingTitle.Text = section?.Title ?? "No match. Try “paths”, “key” or “Steam”.";
+        var index = section == null ? -1 : Array.IndexOf(SettingsGuide.Sections, section);
+        for (var i = 0; i < SettingPanels.Children.Count; i++)
+            SettingPanels.Children[i].IsVisible = i == index;
+    }
+
+    private void Revert_Click(object? sender, RoutedEventArgs e)
+    {
         BindLibrary();
-        Launchers.Reload();
+        LibraryStatus.Text = "Restored saved paths and automation options.";
+    }
 
-        if (!DeckSession.Current.Connected)
-        {
-            LibraryStatus.Text = "Paths saved. Empty folders are created the next time SESAME connects.";
-            return;
-        }
+    private void DefaultPaths_Click(object? sender, RoutedEventArgs e)
+    {
+        var defaults = new LibraryPaths();
+        RomsRootBox.Text = defaults.RomsRoot;
+        HydraRootBox.Text = defaults.HydraRoot;
+        LutrisRootBox.Text = defaults.LutrisRoot;
+        OtherGamesBox.Text = defaults.OtherGamesRoot;
+        LibraryStatus.Text = "Default main folders restored. Extra scan folders are unchanged.";
+    }
 
+    private async void DetectFolders_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_client is not { IsConnected: true } client) return;
+        DetectButton.IsEnabled = false;
+        LibraryStatus.Text = "Checking internal storage and mounted cards…";
         try
         {
-            LibraryLayout.Ensure(DeckSession.Current.Client, DeckSession.Current.Catalog);
-            LibraryStatus.Text = "Paths saved. Empty ROM, Hydra and Switch folders are ready.";
+            var found = await Task.Run(() => SettingsGuide.Discover(client));
+            var existing = LibraryPaths.ParseScanFolders(ExtraFoldersBox.Text);
+            var added = found.Except(existing).Where(p => p != RomsRootBox.Text?.TrimEnd('/')).ToList();
+            if (added.Count > 0)
+                ExtraFoldersBox.Text = string.Join(Environment.NewLine, new[] { ExtraFoldersBox.Text?.Trim() }
+                    .Concat(added).Where(x => !string.IsNullOrWhiteSpace(x)));
+            LibraryStatus.Text = added.Count == 0 ? "No additional ROM folders found." :
+                $"{added.Count} extra folders found. Check the list or choose Revert paths.";
         }
-        catch (Exception ex)
+        catch (Exception ex) { LibraryStatus.Text = ex.Message; }
+        finally { DetectButton.IsEnabled = true; }
+    }
+
+    private void SaveLibrary_Click(object? sender, RoutedEventArgs e) => SavePaths();
+
+    public bool SaveOnClose() => _savedPaths == PathState() || SavePaths();
+
+    private bool ShowInvalid(TextBox box, int panel, string message)
+    {
+        SettingQuery.Text = "";
+        FilterSections();
+        SettingNav.SelectedItem = SettingsGuide.Sections[panel];
+        LibraryStatus.Text = message;
+        box.Focus();
+        box.SelectAll();
+        return false;
+    }
+
+    private bool SavePaths()
+    {
+        var fields = PathFields;
+        for (var i = 0; i < fields.Length; i++)
+            if (!SettingsGuide.ValidFolder(fields[i].Text, optional: i >= 4))
+                return ShowInvalid(fields[i], i >= 4 ? 3 : 1, "Enter an absolute Deck folder such as /home/deck/Games. Use Revert paths to cancel.");
+        if ((ExtraFoldersBox.Text ?? "").Split('\n').Any(line => !SettingsGuide.ValidFolder(line)))
+            return ShowInvalid(ExtraFoldersBox, 1, "Use one absolute Deck folder per line. Use Revert paths to cancel.");
+        if (!(UseEdenBox.IsChecked == true || UseYuzuBox.IsChecked == true || UseRyujinxBox.IsChecked == true || UseCitronBox.IsChecked == true))
         {
-            LibraryStatus.Text = "Paths saved, but folder create failed: " + ex.Message;
+            SettingQuery.Text = "";
+            FilterSections();
+            SettingNav.SelectedItem = SettingsGuide.Sections[2];
+            LibraryStatus.Text = "Choose a Switch emulator for the default mod and save paths, or revert paths.";
+            return false;
         }
+        try
+        {
+            LibraryPaths.Current.ScanFolders = LibraryPaths.ParseScanFolders(ExtraFoldersBox.Text);
+            LibraryPaths.Current.AutoScan = AutoScanBox.IsChecked == true;
+            LibraryPaths.Current.AutoCovers = AutoCoversBox.IsChecked == true;
+            LibraryPaths.Current.RomsRoot = RomsRootBox.Text?.Trim() ?? "";
+            LibraryPaths.Current.HydraRoot = HydraRootBox.Text?.Trim() ?? "";
+            LibraryPaths.Current.LutrisRoot = LutrisRootBox.Text?.Trim() ?? "";
+            LibraryPaths.Current.OtherGamesRoot = OtherGamesBox.Text?.Trim() ?? "";
+            LibraryPaths.Current.UseEden = UseEdenBox.IsChecked == true;
+            LibraryPaths.Current.UseYuzu = UseYuzuBox.IsChecked == true;
+            LibraryPaths.Current.UseRyujinx = UseRyujinxBox.IsChecked == true;
+            LibraryPaths.Current.UseCitron = UseCitronBox.IsChecked == true;
+            SaveEmulatorOverrides("dolphin", DolphinUserBox, DolphinTexturesBox, DolphinModsBox, DolphinSavesBox);
+            SaveEmulatorOverrides("duckstation", DuckStationUserBox, DuckStationTexturesBox, DuckStationModsBox, DuckStationSavesBox);
+            SaveEmulatorOverrides("pcsx2", Pcsx2UserBox, Pcsx2TexturesBox, Pcsx2ModsBox, Pcsx2SavesBox);
+            LibraryPaths.Save();
+            BindLibrary();
+            Launchers.RefreshRoot();
+            LibraryStatus.Text = "Saved. The library refreshes when you close settings.";
+            return true;
+        }
+        catch (Exception ex) { LibraryStatus.Text = ex.Message; return false; }
     }
 
     private static void SaveEmulatorOverrides(
@@ -344,9 +451,16 @@ public partial class SettingsPage : UserControl
         }
     }
 
+    public Func<bool>? CanUpdate { get; set; }
+
     private async void InstallUpdate_Click(object? sender, RoutedEventArgs e)
     {
         if (_release is not { IsNewer: true }) return;
+        if (CanUpdate?.Invoke() == false)
+        {
+            UpdateStatus.Text = "Finish active tasks and save or discard any Mii draft before restarting.";
+            return;
+        }
         var owner = Owner();
         if (owner is not null &&
             !await ConfirmWindow.Ask(owner, "Update SESAME",
@@ -381,7 +495,6 @@ public partial class SettingsPage : UserControl
 
     private void Close_Click(object? sender, RoutedEventArgs e)
     {
-        CommitLaunchers();
         if (TopLevel.GetTopLevel(this) is Window window)
             window.Close();
     }

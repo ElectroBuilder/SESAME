@@ -18,6 +18,9 @@ public sealed class OptimizerCacheEntry
     public bool Selected { get; set; } = true;
     public bool OptimizeLocked { get; set; }
     public string DisplayName { get; set; } = "";
+    public string? OriginalTitle { get; set; }
+    public bool Duplicate { get; set; }
+    public string? LocalCoverPath { get; set; }
     public string FileName { get; set; } = "";
     public string RomPath { get; set; } = "";
     public string FolderName { get; set; } = "";
@@ -43,6 +46,10 @@ public sealed class OptimizerCacheEntry
     public bool IsRomHack { get; set; }
     public bool IsTranslation { get; set; }
     public bool LaunchLocked { get; set; }
+    public string RecompId { get; set; } = "";
+    public bool NativeUpgrade { get; set; }
+    public bool? PreferNative { get; set; }
+    public bool AutoGamepads { get; set; } = true;
     public int? SteamGridDbId { get; set; }
     public string? SelectedGridUrl { get; set; }
     public string? SelectedWideUrl { get; set; }
@@ -150,6 +157,9 @@ public static class OptimizerLibraryCache
         Selected = game.Selected,
         OptimizeLocked = game.OptimizeLocked,
         DisplayName = game.DisplayName,
+        OriginalTitle = game.OriginalTitle,
+        Duplicate = game.Duplicate,
+        LocalCoverPath = game.LocalCoverPath,
         FileName = game.FileName,
         RomPath = game.RomPath,
         FolderName = game.FolderName,
@@ -175,6 +185,10 @@ public static class OptimizerLibraryCache
         IsRomHack = game.IsRomHack,
         IsTranslation = game.IsTranslation,
         LaunchLocked = game.LaunchLocked,
+        RecompId = game.RecompId,
+        NativeUpgrade = game.NativeUpgrade,
+        PreferNative = game.PreferNative,
+        AutoGamepads = game.AutoGamepads,
         SteamGridDbId = game.SteamGridDbId,
         SelectedGridUrl = game.SelectedGridUrl,
         SelectedWideUrl = game.SelectedWideUrl,
@@ -201,6 +215,9 @@ public static class OptimizerLibraryCache
             Selected = e.OptimizeLocked ? false : e.Selected,
             OptimizeLocked = e.OptimizeLocked,
             DisplayName = e.DisplayName,
+            OriginalTitle = e.OriginalTitle,
+            Duplicate = e.Duplicate,
+            LocalCoverPath = e.LocalCoverPath,
             FileName = e.FileName,
             RomPath = e.RomPath,
             FolderName = e.FolderName,
@@ -226,6 +243,10 @@ public static class OptimizerLibraryCache
             IsRomHack = e.IsRomHack,
             IsTranslation = e.IsTranslation,
             LaunchLocked = e.LaunchLocked,
+            RecompId = e.RecompId,
+            NativeUpgrade = e.NativeUpgrade,
+            PreferNative = e.PreferNative,
+            AutoGamepads = e.AutoGamepads,
             SteamGridDbId = e.SteamGridDbId,
             SelectedGridUrl = e.SelectedGridUrl,
             SelectedWideUrl = e.SelectedWideUrl,

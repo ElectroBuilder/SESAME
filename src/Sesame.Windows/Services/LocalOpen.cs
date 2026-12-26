@@ -15,8 +15,7 @@ public static class LocalOpen
     {
         var folder = Path.Combine(CacheFolder, Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(folder);
-        var local = Path.Combine(folder, item.Name);
-        client.DownloadFile(item.FullPath, local);
+        var local = FileWorkspace.CopyTo(client, item, folder);
         Process.Start(new ProcessStartInfo(local) { UseShellExecute = true });
         return local;
     }

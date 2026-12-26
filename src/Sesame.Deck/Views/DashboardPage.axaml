@@ -1,69 +1,116 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Sesame.Deck.Views.DashboardPage">
-  <DockPanel Background="{DynamicResource Bg}">
-    <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAlt}"
-            BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,10">
-      <DockPanel>
-        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="8">
-          <Button Content="Scan" Click="Scan_Click"
-                  ToolTip.Tip="Scan native apps and the game library on the Deck"/>
-          <Button Classes="accent" Content="Optimize" Click="Optimize_Click"
-                  ToolTip.Tip="Write Steam shortcuts, artwork, collections and launch settings"/>
-        </StackPanel>
-        <TextBlock x:Name="HintText" VerticalAlignment="Center" Margin="16,0,0,0"
-                   Foreground="{DynamicResource Muted}" TextWrapping="Wrap"
-                   Text="Connect, then Scan. Optimize writes shortcuts and covers to Steam Game Mode."/>
-      </DockPanel>
-    </Border>
-    <ScrollViewer Padding="20">
-      <UniformGrid Columns="3" Rows="2">
-        <Button Margin="8" Padding="22,20" HorizontalContentAlignment="Left" Click="Files_Click">
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="28,22,28,20" MaxWidth="1400">
+      <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="16" Padding="26,22">
+        <DockPanel>
+          <Grid DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0">
+            <Image x:Name="Brand" Source="avares://SESAME/Assets/sesame-icon-lg.png" Height="128" Width="160" Stretch="Uniform"/>
+            <ItemsControl x:Name="Shelf">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Background="{DynamicResource PanelAlt}" Margin="5,0" CornerRadius="8" ClipToBounds="True">
+                    <Grid Width="92" Height="138" ClipToBounds="True">
+                      <Image Source="{Binding}" Stretch="UniformToFill" Opacity="0.16"/>
+                      <Image Source="{Binding}" Stretch="Uniform"/>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Grid>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="Eyebrow" Text="STEAM DECK" Foreground="{DynamicResource Accent}" FontWeight="Bold" FontSize="12"/>
+            <TextBlock x:Name="Headline" Text="Your game library" FontSize="30" FontWeight="SemiBold" Margin="0,6,0,6"/>
+            <TextBlock x:Name="HintText" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="14" MaxWidth="560" HorizontalAlignment="Left"/>
+            <WrapPanel Margin="0,18,0,0">
+              <Button Content="Open library" Click="OptimizeTab_Click" Classes="accent"/>
+              <Button x:Name="ScanButton" Content="Scan" Click="Scan_Click"/>
+              <Button x:Name="ApplyButton" Content="Sync to Steam…" Click="Optimize_Click"/>
+            </WrapPanel>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+      <UniformGrid Columns="3" Margin="-5,12,-5,0">
+        <Button Margin="5" Padding="18,12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Steam_Click">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Text="›" FontSize="22" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock x:Name="SteamCount" Text="—" FontSize="25" Foreground="{DynamicResource Accent}" FontWeight="Bold"/>
+              <TextBlock Text="In Steam" Margin="12,0,0,0" FontSize="14" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DockPanel>
+        </Button>
+        <Button Margin="5" Padding="18,12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Review_Click">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Text="›" FontSize="22" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock x:Name="ReviewCount" Text="—" FontSize="25" Foreground="{DynamicResource Gold}" FontWeight="Bold"/>
+              <TextBlock Text="Needs review" Margin="12,0,0,0" FontSize="14" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DockPanel>
+        </Button>
+        <Button Margin="5" Padding="18,12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Missing_Click">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Text="›" FontSize="22" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock x:Name="MissingCount" Text="—" FontSize="25" Foreground="{DynamicResource Text}" FontWeight="Bold"/>
+              <TextBlock Text="Missing covers" Margin="12,0,0,0" FontSize="14" VerticalAlignment="Center"/>
+            </StackPanel>
+          </DockPanel>
+        </Button>
+      </UniformGrid>
+      <TextBlock Text="Manage your Deck" FontSize="19" FontWeight="SemiBold" Margin="0,22,0,8"/>
+      <UniformGrid Columns="4" Margin="-5,0,-5,16">
+        <Button Margin="5" Padding="16" Background="{DynamicResource Panel}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Files_Click">
           <StackPanel>
-            <TextBlock Text="Files" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock x:Name="FilesCount" FontSize="32" FontWeight="Bold" Margin="0,10,0,0"
-                       Foreground="{DynamicResource Accent}" Text="—"/>
-            <TextBlock x:Name="FilesDetail" Margin="0,8,0,0" Foreground="{DynamicResource Muted}"
-                       TextWrapping="Wrap" Text="Folders on this Deck"/>
+            <DockPanel>
+              <Path DockPanel.Dock="Left" Width="21" Height="21" Stretch="Uniform" Stroke="{DynamicResource Accent}" StrokeThickness="1.7" Data="M2,6 L2,4 9,4 12,7 22,7 22,20 2,20 Z M2,10 L22,10"/>
+              <TextBlock x:Name="FilesCount" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+            </DockPanel>
+            <TextBlock Text="Files" FontSize="17" FontWeight="SemiBold" Margin="0,12,0,4"/>
+            <TextBlock Foreground="{DynamicResource Muted}" Text="Add a scan folder" TextWrapping="Wrap"/>
           </StackPanel>
         </Button>
-        <Button Margin="8" Padding="22,20" HorizontalContentAlignment="Left" Click="Apps_Click">
+        <Button Margin="5" Padding="16" Background="{DynamicResource Panel}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Games_Click">
           <StackPanel>
-            <TextBlock Text="Apps" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock x:Name="AppsCount" FontSize="32" FontWeight="Bold" Margin="0,10,0,0"
-                       Foreground="{DynamicResource Accent}" Text="—"/>
-            <TextBlock x:Name="AppsDetail" Margin="0,8,0,0" Foreground="{DynamicResource Muted}"
-                       TextWrapping="Wrap" Text="Kodi, Stremio, browsers and other native apps"/>
+            <DockPanel>
+              <Path DockPanel.Dock="Left" Width="21" Height="21" Stretch="Uniform" Stroke="{DynamicResource Accent}" StrokeThickness="1.7" Data="M5,7 Q12,9 19,7 Q22,8 23,18 Q22,22 17,16 L7,16 Q2,22 1,18 Q2,8 5,7 Z M5,12 L10,12 M7.5,9.5 L7.5,14.5 M15,12 L17,12 M18,10 L20,10"/>
+              <TextBlock x:Name="GamesCount" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+            </DockPanel>
+            <TextBlock Text="Game files" FontSize="17" FontWeight="SemiBold" Margin="0,12,0,4"/>
+            <TextBlock Foreground="{DynamicResource Muted}" Text="Mods, saves and textures" TextWrapping="Wrap"/>
           </StackPanel>
         </Button>
-        <Button Margin="8" Padding="22,20" HorizontalContentAlignment="Left" Click="Games_Click">
+        <Button Margin="5" Padding="16" Background="{DynamicResource Panel}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Apps_Click">
           <StackPanel>
-            <TextBlock Text="Games" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock x:Name="GamesCount" FontSize="32" FontWeight="Bold" Margin="0,10,0,0"
-                       Foreground="{DynamicResource Accent}" Text="—"/>
-            <TextBlock x:Name="GamesDetail" Margin="0,8,0,0" Foreground="{DynamicResource Muted}"
-                       TextWrapping="Wrap" Text="ROMs and games you added yourself"/>
+            <DockPanel>
+              <Path DockPanel.Dock="Left" Width="21" Height="21" Stretch="Uniform" Stroke="{DynamicResource Accent}" StrokeThickness="1.7" Data="M2,2 H10 V10 H2 Z M14,2 H22 V10 H14 Z M2,14 H10 V22 H2 Z M14,14 H22 V22 H14 Z"/>
+              <TextBlock x:Name="AppsCount" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+            </DockPanel>
+            <TextBlock Text="Apps" FontSize="17" FontWeight="SemiBold" Margin="0,12,0,4"/>
+            <TextBlock Foreground="{DynamicResource Muted}" Text="Desktop and Flatpak apps" TextWrapping="Wrap"/>
           </StackPanel>
         </Button>
-        <Button Margin="8" Padding="22,20" HorizontalContentAlignment="Left" Click="OptimizeTab_Click">
+        <Button Margin="5" Padding="16" Background="{DynamicResource Panel}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Click="Store_Click">
           <StackPanel>
-            <TextBlock Text="Optimize" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock x:Name="OptimizeCount" FontSize="32" FontWeight="Bold" Margin="0,10,0,0"
-                       Foreground="{DynamicResource Accent}" Text="—"/>
-            <TextBlock x:Name="OptimizeDetail" Margin="0,8,0,0" Foreground="{DynamicResource Muted}"
-                       TextWrapping="Wrap" Text="Steam shortcuts, covers and FPS"/>
-          </StackPanel>
-        </Button>
-        <Button Margin="8" Padding="22,20" HorizontalContentAlignment="Left" Click="Store_Click">
-          <StackPanel>
-            <TextBlock Text="Store" FontSize="22" FontWeight="SemiBold"/>
-            <TextBlock x:Name="StoreCount" FontSize="32" FontWeight="Bold" Margin="0,10,0,0"
-                       Foreground="{DynamicResource Accent}" Text="—"/>
-            <TextBlock x:Name="StoreDetail" Margin="0,8,0,0" Foreground="{DynamicResource Muted}"
-                       TextWrapping="Wrap" Text="Mods, texture packs and ROM hacks"/>
+            <DockPanel>
+              <Path DockPanel.Dock="Left" Width="21" Height="21" Stretch="Uniform" Stroke="{DynamicResource Accent}" StrokeThickness="1.7" Data="M3,7 L12,2 21,7 21,17 12,22 3,17 Z M3,7 L12,12 21,7 M12,12 L12,22"/>
+              <TextBlock x:Name="StoreCount" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+            </DockPanel>
+            <TextBlock Text="Store" FontSize="17" FontWeight="SemiBold" Margin="0,12,0,4"/>
+            <TextBlock Foreground="{DynamicResource Muted}" Text="Find mods and packs" TextWrapping="Wrap"/>
           </StackPanel>
         </Button>
       </UniformGrid>
-    </ScrollViewer>
-  </DockPanel>
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Settings" Click="Settings_Click" Margin="0"/>
+        <TextBlock Text="Choose additional scan folders in Settings → Paths." Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+      </DockPanel>
+    </StackPanel>
+  </ScrollViewer>
 </UserControl>

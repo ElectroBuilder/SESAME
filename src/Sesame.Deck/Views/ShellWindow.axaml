@@ -20,20 +20,19 @@
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
-      <Border Background="{DynamicResource BrandBar}" Padding="16,12"
-              BorderBrush="{DynamicResource BrandAccent}" BorderThickness="0,0,0,2">
+      <Border x:Name="HeaderControls" Background="{DynamicResource BrandBar}" Padding="16,10"
+              BorderBrush="{DynamicResource BrandAccent}" BorderThickness="0,0,0,1">
         <Grid ColumnDefinitions="Auto,*,Auto">
           <StackPanel Orientation="Horizontal" Spacing="16">
-            <Image Source="avares://SESAME/Assets/sesame-icon-lg.png" Width="72" Height="72" Stretch="Uniform"/>
+            <Image Source="avares://SESAME/Assets/sesame-icon-lg.png" Width="42" Height="42" Stretch="Uniform"/>
             <StackPanel VerticalAlignment="Center" Spacing="2">
               <StackPanel Orientation="Horizontal" Spacing="12">
-                <TextBlock Text="SESAME" FontSize="32" FontWeight="Bold" Foreground="{DynamicResource BrandAccent}"/>
+                <TextBlock Text="SESAME" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource BrandAccent}"/>
                 <TextBlock x:Name="VersionLabel" FontSize="14" FontWeight="SemiBold"
                            Foreground="{DynamicResource Gold}" VerticalAlignment="Bottom" Margin="0,0,0,5"/>
               </StackPanel>
-              <TextBlock Text="{x:Static sesame:AppBrand.Tagline}"
-                         FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Gold}" Opacity="0.9"/>
             </StackPanel>
           </StackPanel>
           <TextBlock x:Name="StatusLabel" Grid.Column="1" VerticalAlignment="Center" Margin="24,0,12,0"
@@ -43,15 +42,17 @@
             <Button x:Name="SessionsBtn" Classes="chrome" Content="Sessions…" Click="Remote_Click"/>
             <Button x:Name="ConnectBtn" Classes="accent" Content="Connect" Click="Connect_Click"/>
             <Button x:Name="DisconnectBtn" Classes="chrome" Content="Disconnect" Click="Disconnect_Click" IsEnabled="False"/>
+            <Button x:Name="TermToggleBtn" Classes="chrome" Content="Terminal" Click="TermToggle_Click"/>
             <Button Classes="chrome" Content="Settings" Click="NavSettings_Click"/>
           </StackPanel>
         </Grid>
       </Border>
-      <Grid Grid.Row="1" ColumnDefinitions="260,6,*">
-        <DockPanel x:Name="QuickPane" Background="{DynamicResource Panel}">
+      <Grid x:Name="WorkspaceGrid" Grid.Row="1" ColumnDefinitions="0,0,*">
+        <DockPanel x:Name="QuickPane" IsVisible="False" Background="{DynamicResource Panel}">
           <TextBlock DockPanel.Dock="Top" Text="Quick access" FontWeight="SemiBold" Margin="12,10,12,6"/>
           <StackPanel DockPanel.Dock="Bottom" Margin="8,8">
-            <Button Content="Pin current folder" Click="PinCurrent_Click"/>
+            <Button Content="Add folder to library" Click="AddSource_Click" Margin="0,0,0,6"/>
+                    <Button Content="Pin current folder" Click="PinCurrent_Click"/>
           </StackPanel>
           <ListBox x:Name="QuickList" SelectionChanged="Quick_Changed">
             <ListBox.ItemTemplate>
@@ -61,9 +62,9 @@
             </ListBox.ItemTemplate>
           </ListBox>
         </DockPanel>
-        <GridSplitter Grid.Column="1" Width="6" Background="{DynamicResource Bg}"/>
+        <GridSplitter x:Name="QuickSplit" IsVisible="False" Grid.Column="1" Width="6" Background="{DynamicResource Bg}"/>
         <TabControl x:Name="MainTabs" Grid.Column="2" SelectionChanged="Tabs_Changed">
-          <TabItem Header="Dashboard">
+          <TabItem Header="Home">
             <views:DashboardPage x:Name="DashPanel"/>
           </TabItem>
           <TabItem Header="Files">
@@ -72,18 +73,36 @@
           <TabItem Header="Apps">
             <views:AppsPage x:Name="AppsPanel"/>
           </TabItem>
-          <TabItem Header="Games">
+          <TabItem Header="Game files">
             <views:GamesPage x:Name="GamesPanel"/>
           </TabItem>
-          <TabItem Header="Optimize">
+          <TabItem Header="Library">
             <views:OptimizerPage x:Name="ArtPanel"/>
           </TabItem>
           <TabItem Header="Store">
             <views:StorePage x:Name="StorePanel"/>
           </TabItem>
+          <TabItem Header="Miis">
+            <ContentControl x:Name="MiiPanelHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+          </TabItem>
         </TabControl>
       </Grid>
-      <Grid x:Name="WorkOverlay" Grid.RowSpan="2" IsVisible="False" ZIndex="40">
+      <DockPanel x:Name="TermPanel" Grid.Row="2" IsVisible="False" Background="{DynamicResource Panel}" Margin="6,0">
+        <DockPanel DockPanel.Dock="Top" Margin="8,4">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <Button Content="Script…" Click="TermScript_Click"/>
+            <Button Content="Ctrl+C" Click="TermInterrupt_Click"/>
+            <Button Content="Clear" Click="TermClear_Click"/>
+            <Button Content="Hide" Click="TermToggle_Click"/>
+          </StackPanel>
+          <TextBlock Text="Terminal   ·   Enter runs   ·   Ctrl+C stops" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBox x:Name="TermBox" Height="155" Padding="10,5" FontSize="13" FontFamily="monospace"
+                 Foreground="{DynamicResource TermFg}" Background="{DynamicResource TermBg}"
+                 CaretBrush="{DynamicResource TermFg}" AcceptsReturn="True" IsReadOnly="True"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+      </DockPanel>
+      <Grid x:Name="WorkOverlay" Grid.RowSpan="3" IsVisible="False" ZIndex="40">
         <Border Background="{DynamicResource Overlay}"/>
         <Border Width="520" HorizontalAlignment="Center" VerticalAlignment="Center"
                 Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Accent}"
@@ -116,29 +135,53 @@
           </StackPanel>
           <TextBlock x:Name="GameStatus" FontSize="18" Foreground="{DynamicResource Muted}"/>
         </StackPanel>
-        <UniformGrid Grid.Row="1" Rows="2" Columns="2" Margin="48,16,48,24">
-          <Button x:Name="Tile0" Classes="tile" Margin="10" Click="Tile0_Click">
+        <UniformGrid Grid.Row="1" Rows="2" Columns="4" Margin="32,16,32,24">
+          <Button x:Name="Tile0" Classes="tile" Margin="8" Click="Tile0_Click">
             <StackPanel>
-              <TextBlock Text="Optimize" FontSize="28" FontWeight="Bold"/>
-              <TextBlock Text="Shortcuts, covers and collections" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+              <TextBlock Text="Library" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Titles, covers and Steam" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
             </StackPanel>
           </Button>
-          <Button x:Name="Tile1" Classes="tile" Margin="10" Click="Tile1_Click">
+          <Button x:Name="Tile1" Classes="tile" Margin="8" Click="Tile1_Click">
             <StackPanel>
-              <TextBlock Text="Library" FontSize="28" FontWeight="Bold"/>
-              <TextBlock Text="ROMs, Hydra and apps" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+              <TextBlock Text="Game files" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Mods, saves and textures" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
             </StackPanel>
           </Button>
-          <Button x:Name="Tile2" Classes="tile" Margin="10" Click="Tile2_Click">
+          <Button x:Name="Tile2" Classes="tile" Margin="8" Click="Tile2_Click">
             <StackPanel>
-              <TextBlock Text="Files" FontSize="28" FontWeight="Bold"/>
-              <TextBlock Text="Folders on this Deck" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+              <TextBlock Text="Files" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Browse and copy" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
             </StackPanel>
           </Button>
-          <Button x:Name="Tile3" Classes="tile" Margin="10" Click="Tile3_Click">
+          <Button x:Name="Tile3" Classes="tile" Margin="8" Click="Tile3_Click">
             <StackPanel>
-              <TextBlock Text="Settings" FontSize="28" FontWeight="Bold"/>
-              <TextBlock Text="Theme, SteamGridDB and emulators" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+              <TextBlock Text="Settings" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Paths, artwork and updates" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="Tile4" Classes="tile" Margin="8" Click="Tile4_Click">
+            <StackPanel>
+              <TextBlock Text="Miis" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Wii and Eden editor" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="Tile5" Classes="tile" Margin="8" Click="Tile5_Click">
+            <StackPanel>
+              <TextBlock Text="Store" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Find packs for your games" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="Tile6" Classes="tile" Margin="8" Click="Tile6_Click">
+            <StackPanel>
+              <TextBlock Text="Apps" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Apps and launch options" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="Tile7" Classes="tile" Margin="8" Click="Tile7_Click">
+            <StackPanel>
+              <TextBlock Text="Sessions" FontSize="24" FontWeight="Bold"/>
+              <TextBlock Text="Remote Steam Deck" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
             </StackPanel>
           </Button>
         </UniformGrid>
@@ -149,9 +192,9 @@
     <Border Grid.Row="1" Background="{DynamicResource BrandBar}" Padding="16,8"
             BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
       <DockPanel>
-        <TextBlock x:Name="HintBar" Foreground="{DynamicResource Muted}" FontSize="13"
+        <TextBlock x:Name="HintBar" DockPanel.Dock="Left" Margin="0,0,16,0" Foreground="{DynamicResource Muted}" FontSize="13"
                    Text="Drop files here to upload them to the current folder or a game."/>
-        <TextBlock x:Name="FooterStatus" DockPanel.Dock="Right" HorizontalAlignment="Right"
+        <TextBlock x:Name="FooterStatus" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
                    Foreground="{DynamicResource Accent}"/>
       </DockPanel>
     </Border>

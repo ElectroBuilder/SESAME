@@ -88,6 +88,7 @@ public sealed class QuickPath
 
 public sealed class RemoteItem
 {
+    public bool IsLink { get; set; }
     public bool IsDirectory { get; set; }
     /// <summary>Echte map- of bestandsnaam op de Deck. Nooit herschrijven voor weergave.</summary>
     public string Name { get; set; } = "";
@@ -98,7 +99,8 @@ public sealed class RemoteItem
     public DateTime LastWrite { get; set; }
     public string Glyph => IsDirectory ? "\uE8B7" : "\uE8A5";
     public string SizeText => IsDirectory ? "" : FormatSize(Size);
-    public string Kind => IsDirectory ? "Folder" : "File";
+    public string Kind => IsLink ? "Link" : IsDirectory ? "Folder" :
+        Path.GetExtension(Name).TrimStart('.').ToUpperInvariant() is { Length: > 0 and < 10 } ext ? ext : "File";
     public string Label => string.IsNullOrWhiteSpace(DisplayName) ? Name : DisplayName;
     public bool HasAlias => !string.IsNullOrWhiteSpace(DisplayName) &&
                             !string.Equals(DisplayName, Name, StringComparison.Ordinal);
@@ -159,8 +161,8 @@ public sealed class GameEntry
     public string? InnerFileName { get; set; }
     public StoreGame Identity { get; set; } = StoreGame.All;
     public string TitleIdText => TitleId ?? "—";
-    public string ModsText => HasMods ? "ja" : "nee";
-    public string SavesText => HasSaves ? "ja" : "nee";
+    public string ModsText => HasMods ? "Yes" : "No";
+    public string SavesText => HasSaves ? "Yes" : "No";
     public string FileNameText
     {
         get
@@ -210,7 +212,7 @@ public sealed class StoreGame
     {
         get
         {
-            if (IsAll) return "Alle games";
+            if (IsAll) return "All games";
             var parts = new List<string> { System, Name };
             if (GameBananaIds.Count > 0)
                 parts.Add("GameBanana #" + string.Join("/", GameBananaIds));
@@ -537,7 +539,7 @@ public sealed class PackHit : INotifyPropertyChanged
         }
     }
     public string SizeText => Size > 0 ? RemoteItem.FormatSize(Size) : "";
-    public bool IsRomHack => Kind.Equals("ROM-hack", StringComparison.OrdinalIgnoreCase);
+    public bool IsRomHack => Section == "ROM-hacks";
     public bool CanDownload =>
         !string.IsNullOrEmpty(ItemId) || PackUrl.CanResolve(DownloadUrl) || PackUrl.CanResolve(PageUrl);
 
@@ -545,7 +547,7 @@ public sealed class PackHit : INotifyPropertyChanged
     {
         "texture pack" or "texture packs" => "Texture packs",
         "save" or "saves" => "Saves",
-        "rom-hack" or "rom hack" or "rom hacks" => "ROM-hacks",
+        "rom-hack" or "rom-hacks" or "rom hack" or "rom hacks" => "ROM-hacks",
         "sound" or "sounds" => "Sounds",
         _ => "Mods"
     };
@@ -581,7 +583,7 @@ public sealed class PackHit : INotifyPropertyChanged
             if (!string.IsNullOrWhiteSpace(SizeText)) parts.Add(SizeText);
             if (LikeCount > 0) parts.Add(LikeCount + " likes");
             if (DownloadCount > 0) parts.Add(DownloadCount + " downloads");
-            if (WasFeatured) parts.Add("uitgelicht");
+            if (WasFeatured) parts.Add("featured");
             if (UpdatedUtc is not null) parts.Add("upd " + UpdatedText);
             else if (AddedUtc is not null) parts.Add(AddedText);
             return string.Join(" · ", parts);
@@ -770,9 +772,9 @@ public sealed class PackHit : INotifyPropertyChanged
             if (!string.IsNullOrWhiteSpace(_statusText) && _statusText != "—")
                 parts.Add(_statusText);
             if (!string.IsNullOrWhiteSpace(RemotePath))
-                parts.Add("Op Deck: " + RemotePath);
+                parts.Add( "On Deck · " + RemotePath);
             else if (!string.IsNullOrWhiteSpace(TargetPath))
-                parts.Add("Doel: " + TargetPath);
+                parts.Add( "Destination · " + TargetPath);
             if (!string.IsNullOrWhiteSpace(LocalFile))
                 parts.Add("Local: " + LocalFile);
             return string.Join(Environment.NewLine, parts);

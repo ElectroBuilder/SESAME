@@ -4,24 +4,32 @@
   <Grid>
     <DockPanel>
       <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAlt}" Padding="8,6" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <Button Content="Scan library" Click="Scan_Click"/>
+        <WrapPanel>
+          <Button Content="Scan" Click="Scan_Click"/>
             <Button Content="+ Game" Click="Add_Click"/>
-          <Button Content="Open ROM folder" Click="OpenRom_Click"/>
-          <Button Content="Open mods" Click="OpenMods_Click"/>
-          <Button Content="Open saves" Click="OpenSaves_Click"/>
-          <Button Content="Open texture packs" Click="OpenTextures_Click"/>
+          <Button x:Name="GameFolder" Content="ROM folder" Click="OpenRom_Click"/>
+          <Button x:Name="GameMods" Content="Mods" Click="OpenMods_Click"/>
+          <Button x:Name="GameSaves" Content="Saves" Click="OpenSaves_Click"/>
+          <Button x:Name="GameTextures" Content="Textures" Click="OpenTextures_Click"/>
+          <Button x:Name="ModButton" Content="Install mod…" Click="Mod_Click"/>
+          <Button x:Name="PatchButton" Content="Apply patch…" Click="Patch_Click"/>
+          <Button x:Name="DutchButton" Content="To Dutch…" Click="Dutch_Click"/>
           <Button Classes="accent" Content="Search packs…" Click="SearchPacks_Click"/>
-          <Button Content="Remove" Click="Remove_Click"/>
-          <TextBlock x:Name="HintText" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource Muted}"
-                     Text="ROMs plus games you add yourself."/>
-        </StackPanel>
+          <Button x:Name="RemoveGame" Content="Remove" Click="Remove_Click"/>
+
+        </WrapPanel>
       </Border>
+      <DockPanel DockPanel.Dock="Top" Margin="12,8">
+          <TextBlock DockPanel.Dock="Left" Text="Find" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+          <TextBox DockPanel.Dock="Left" x:Name="GameSearch" Width="260"/>
+          <Button DockPanel.Dock="Left" Content="Clear" Click="ClearGameSearch_Click" Margin="8,0,0,0"/>
+          <TextBlock x:Name="HintText" VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Text="ROMs plus games you add yourself."/>
+      </DockPanel>
       <ListBox x:Name="GameList">
         <ListBox.ItemTemplate>
           <DataTemplate>
             <Grid ColumnDefinitions="220,80,80,140,140,*" Margin="4,6">
-              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
               <TextBlock Grid.Column="1" Text="{Binding System}" Foreground="{DynamicResource Muted}"/>
               <TextBlock Grid.Column="2" Text="{Binding KindText}"/>
               <TextBlock Grid.Column="3" Text="{Binding TagsText}" Foreground="{DynamicResource Muted}"/>

@@ -4,20 +4,25 @@
   <Grid>
     <DockPanel>
       <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" Padding="8,6" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
-        <StackPanel Orientation="Horizontal" Spacing="6">
+        <WrapPanel>
           <Button Content="Scan apps" Click="Scan_Click"/>
           <Button Classes="accent" Content="+ App" Click="Add_Click"/>
-          <Button Content="Choose launch" Click="Pick_Click"/>
-          <Button Content="Remove" Click="Remove_Click"/>
-          <TextBlock x:Name="HintText" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource Muted}"
-                     Text="Native Deck apps. Duplicates are merged."/>
-        </StackPanel>
+          <Button x:Name="ChooseApp" Content="Choose launch" Click="Pick_Click"/>
+          <Button x:Name="RemoveApp" Content="Remove" Click="Remove_Click"/>
+
+        </WrapPanel>
       </Border>
+      <DockPanel DockPanel.Dock="Top" Margin="12,8">
+          <TextBlock DockPanel.Dock="Left" Text="Find" Margin="0,0,8,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+          <TextBox DockPanel.Dock="Left" x:Name="AppSearch" Width="260"/>
+          <Button DockPanel.Dock="Left" Content="Clear" Click="ClearAppSearch_Click" Margin="8,0,0,0"/>
+          <TextBlock x:Name="HintText" VerticalAlignment="Center" Margin="14,0,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Text="Native Deck apps. Duplicates are merged."/>
+      </DockPanel>
       <ListBox x:Name="AppList">
         <ListBox.ItemTemplate>
           <DataTemplate>
             <Grid ColumnDefinitions="220,80,120,*,80,160" Margin="4,6">
-              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
               <TextBlock Grid.Column="1" Text="{Binding KindText}" Foreground="{DynamicResource Muted}"/>
               <TextBlock Grid.Column="2" Text="{Binding TagsText}" Foreground="{DynamicResource Muted}"/>
               <TextBlock Grid.Column="3" Text="{Binding Target}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}"/>

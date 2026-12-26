@@ -28,13 +28,20 @@ public partial class GameOptimizerView : UserControl
     private Task? _scanTask;
     private DateTime _progressStarted;
 
+    private CancellationTokenSource? _batch;
+    private bool _changingSelection;
+    public event Action? ImportRequested;
+    private void Import_Click(object? sender, RoutedEventArgs e) => ImportRequested?.Invoke();
     public event Action<string>? StatusChanged;
+    public event Func<IReadOnlyList<RomFileHit>, IReadOnlyList<OptimizerGame>, Task>? LibraryScanned;
+    public int ReviewCount => _games.Count(g => g.NeedsReview);
+    public List<object> Covers => _games.Where(g => g.HasArtwork && g.Cover != null).Take(3).Select(g => g.Cover!).ToList();
 
     public int Count => _games.Count;
     public int InSteamCount => _games.Count(g => g.InSteam);
-    public int SelectedCount => _games.Count(g => g.Selected && !g.OptimizeLocked);
+    public int SelectedCount => _games.Count(g => g.Selected && g.Ready);
     public int LockedCount => _games.Count(g => g.OptimizeLocked);
-    public int MissingArtworkCount => _games.Count(g => !g.HasArtwork && !g.OptimizeLocked);
+    public int MissingArtworkCount => _games.Count(g => !g.HasArtwork && !g.OptimizeLocked && !g.NeedsSystem);
 
     public GameOptimizerView()
     {
@@ -48,11 +55,15 @@ public partial class GameOptimizerView : UserControl
         });
         SystemFilter.Items.Add("All systems");
         SystemFilter.SelectedIndex = 0;
-        SearchBox.TextChanged += (_, _) => _view.Refresh();
+        StateFilter.ItemsSource = LibraryManager.Filters;
+        RecompButton.Content = RecompDirectory.ButtonText;
+        StateFilter.SelectedIndex = 0;
+        SearchBox.TextChanged += (_, _) => RefreshView();
         _loadingMask = true;
         MaskBox.IsChecked = OptimizerSettings.UseMasks;
         _loadingMask = false;
         UpdateHint();
+        ShowGame(null);
     }
 
     public void Attach(DeckClient client, AppCatalog catalog)
@@ -61,40 +72,27 @@ public partial class GameOptimizerView : UserControl
         _catalog = catalog;
     }
 
-    public void OnConnected()
+    public async void OnConnected()
     {
-        OptimizerPicks.CurrentKey = CacheKey();
         CancelBackgroundScan();
         ClearGames();
-        HintText.Text = "Loading cache…";
         var key = CacheKey();
         var host = CacheHost();
-        var client = _client;
-        _ = Task.Run(() =>
+        OptimizerPicks.CurrentKey = key;
+        HintText.Text = "Opening library…";
+        var generation = _scanCts;
+        var cached = await Task.Run(() => OptimizerLibraryCache.Load(key, host));
+        if (_client is not { IsConnected: true } || CacheKey() != key || generation != _scanCts) return;
+        if (cached.Count > 0) ApplyScanResults(cached, prefetch: false);
+        if (LibraryPaths.Current.AutoScan)
         {
-            var cached = OptimizerLibraryCache.Load(key, host);
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (!string.Equals(CacheKey(), key, StringComparison.OrdinalIgnoreCase)) return;
-                if (cached.Count == 0)
-                {
-                    HintText.Text = "Scan to load ROMs, Hydra games and apps from this Deck.";
-                    StatusChanged?.Invoke("Optimize: not scanned yet");
-                    return;
-                }
-                ApplyScanResults(cached, prefetch: true);
-                HintText.Text = $"{_games.Count} games from cache. Scan to refresh from the Deck.";
-                StatusChanged?.Invoke($"Optimize: {_games.Count} games (cache)");
-                if (client is not { IsConnected: true }) return;
-                var snapshot = _games.ToList();
-                _ = Task.Run(() =>
-                {
-                    try { SteamGridArt.AttachAll(client, snapshot); }
-                    catch { /* covers are optional */ }
-                    Dispatcher.BeginInvoke(() => _ = PrefetchCoversAsync());
-                });
-            });
-        });
+            await ScanLibraryAsync(false);
+            return;
+        }
+        HintText.Text = "Scan to refresh games, apps and launchers.";
+        if (cached.Count == 0) return;
+        await Task.Run(() => SteamGridArt.AttachAll(_client, cached));
+        if (key == CacheKey() && generation == _scanCts) await PrefetchCoversAsync();
     }
 
     public void LoadCachedLibrary()
@@ -102,9 +100,26 @@ public partial class GameOptimizerView : UserControl
         OnConnected();
     }
 
+    public async Task RefreshAfterImportAsync()
+    {
+        if (_scanTask is { IsCompleted: false }) await _scanTask;
+        await ScanLibraryAsync(false);
+    }
+
     public void StartBackgroundScan() => _ = ScanLibraryAsync();
 
-    public void CancelBackgroundScan() => _scanCts?.Cancel();
+    public void CancelBackgroundScan()
+    {
+        _batch?.Cancel();
+        _batch = null;
+        FillButton.Content = "Find covers";
+        _choiceCts?.Cancel();
+        _coverCts?.Cancel();
+        _scanCts?.Cancel();
+        _scanCts = null;
+        _scanning = false;
+        HideProgress();
+    }
 
     public void OnSettingsClosed(bool keyChanged, bool launchersChanged)
     {
@@ -128,14 +143,14 @@ public partial class GameOptimizerView : UserControl
             _ = PrefetchCoversAsync();
         }
         if (launchersChanged)
-            HintText.Text = "Emulator settings changed. Scan again to refresh launchers.";
+            HintText.Text = "Emulator settings changed. Refreshing launchers…";
     }
 
     private void UpdateHint()
     {
         HintText.Text = OptimizerSettings.HasSteamGridDb
             ? "Connect, then Scan. SESAME writes its own shortcuts only; Hydra and Steam ROM Manager stay."
-            : "Set a SteamGridDB key in Settings to get covers.";
+            : "Covers are available without a key. Add SteamGridDB in Settings for more choices.";
     }
 
     private async void Scan_Click(object sender, RoutedEventArgs e) => await ScanLibraryAsync();
@@ -152,6 +167,7 @@ public partial class GameOptimizerView : UserControl
     {
         if (_client is not { IsConnected: true } || _catalog is null) return;
         if (_busy || _scanning) return;
+        _batch?.Cancel();
         _scanning = true;
         _scanCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -177,14 +193,22 @@ public partial class GameOptimizerView : UserControl
                 ? new Progress<OptimizeProgress>(p => Dispatcher.Invoke(() => ShowProgress(p)))
                 : new Progress<OptimizeProgress>(p => Dispatcher.Invoke(() =>
                     StatusChanged?.Invoke(string.IsNullOrEmpty(p.Detail) ? p.Title : p.Title + " — " + p.Detail)));
-            var games = await Task.Run(() => GameOptimizerService.Scan(client, catalog, progress), cts.Token);
+            _ = CheckDirectoryAsync();
+            var (snapshot, games) = await Task.Run(() =>
+            {
+                var files = RomScan.ListFiles(client, catalog);
+                cts.Token.ThrowIfCancellationRequested();
+                return (files, GameOptimizerService.Scan(client, catalog, progress, files));
+            }, cts.Token);
             if (cts.IsCancellationRequested) return;
             if (!string.Equals(CacheKey(), scanKey, StringComparison.OrdinalIgnoreCase)) return;
             ApplyScanResults(games, prefetch: true);
             Persist();
-            var ready = games.Count(g => !string.IsNullOrEmpty(g.Target));
-            HintText.Text = $"{games.Count} games found, {ready} with a launcher. Changes are saved.";
-            StatusChanged?.Invoke($"Optimize: {games.Count} games");
+            if (LibraryScanned != null) await LibraryScanned(snapshot, games);
+            if (cts.IsCancellationRequested) return;
+            var ready = games.Count(g => g.Ready);
+            HintText.Text = $"{ready} ready to launch. Changes reach Steam only after you confirm a sync.";
+            StatusChanged?.Invoke($"Library: {games.Count} titles");
         }
         catch (OperationCanceledException)
         {
@@ -228,20 +252,19 @@ public partial class GameOptimizerView : UserControl
             SystemFilter.SelectedIndex = 0;
         foreach (var game in games)
         {
-            OptimizerPicks.Apply(game);
-            if (previousByKey.TryGetValue(ExtraShortcuts.KeyOf(game), out var olds))
+            if (!game.NeedsSystem && previousByKey.TryGetValue(ExtraShortcuts.KeyOf(game), out var olds))
             {
-                ExtraShortcuts.UnionChoices(game, olds);
+                if (!game.IsRom) ExtraShortcuts.UnionChoices(game, olds);
                 var old = olds[0];
                 // In-session checkbox / lock wins over disk when both exist.
                 game.OptimizeLocked = old.OptimizeLocked;
-                game.Selected = old.OptimizeLocked ? false : old.Selected;
+                if (old.SystemId == game.SystemId && !game.Duplicate) game.Selected = game.Ready && old.Selected;
                 CopyPreview(old, game);
             }
             game.PropertyChanged += Game_PropertyChanged;
             _games.Add(game);
         }
-        _view.Refresh();
+        RefreshView();
         if (selectedKey.Length > 0)
         {
             var match = _games.FirstOrDefault(g =>
@@ -257,7 +280,7 @@ public partial class GameOptimizerView : UserControl
 
     private static void CopyPreview(OptimizerGame from, OptimizerGame to)
     {
-        if (from.Cover is null) return;
+        if (from.Cover is null || to.GridBytes != null || to.SystemId != from.SystemId) return;
         if (to.SelectedGridUrl is not null && from.SelectedGridUrl is not null &&
             !string.Equals(from.SelectedGridUrl, to.SelectedGridUrl, StringComparison.Ordinal))
             return;
@@ -278,32 +301,26 @@ public partial class GameOptimizerView : UserControl
     private async void OptimizeSelected_Click(object sender, RoutedEventArgs e) =>
         await RunOptimizeInteractiveAsync();
 
-    public async Task RunOptimizeInteractiveAsync(bool selectAllIfEmpty = false)
+    public async Task RunOptimizeInteractiveAsync()
     {
-        if (selectAllIfEmpty && !_games.Any(g => g.Selected && !g.OptimizeLocked))
-        {
-            foreach (var game in _games)
-            {
-                if (!game.OptimizeLocked)
-                    game.Selected = true;
-            }
-        }
-
-        var selected = _games.Where(g => g.Selected && !g.OptimizeLocked).ToList();
+        if (_scanTask is { IsCompleted: false }) await _scanTask;
+        var selected = _games.Where(g => g.Selected && g.Ready).ToList();
         if (selected.Count == 0)
         {
-            MessageBox.Show("Select at least one unlocked game.", "Optimize");
+            MessageBox.Show("Select at least one unlocked game.", "Sync to Steam");
             return;
         }
         if (_client is not { IsConnected: true })
         {
-            MessageBox.Show("Connect to the Steam Deck first.", "Optimize");
+            MessageBox.Show("Connect to the Steam Deck first.", "Sync to Steam");
             return;
         }
 
         // Do not Detect() on the UI thread here — that used to freeze for many seconds
         // before the options dialog (or progress UI) appeared.
-        const string steamNote =
+        var steamNote = $"{selected.Count(g => !g.InSteam)} new · {selected.Count(g => g.InSteam)} existing · " +
+            $"{selected.Count(g => !g.HasArtwork)} without covers. Includes selected titles outside this view. " +
+            "Only the most recently active Steam account is updated. " +
             "Steam is always paused briefly so shortcuts, artwork and collections can be written. " +
             "If the Deck is in Game Mode, SESAME switches to Desktop Mode, writes, then turns Game Mode back on.";
 
@@ -312,8 +329,8 @@ public partial class GameOptimizerView : UserControl
             OptimizerSettings.OverwriteShortcuts,
             OptimizerSettings.OverwriteArtwork,
             OptimizerSettings.UseMasks,
-            steamNote,
-            selected.Any(DolphinInput.UsesDolphin) ? DolphinInput.DutchGyroHint : null);
+            steamNote + NativeRecomp.SyncNotice(selected),
+            selected.Any(g => g.SystemId == "wii" && DolphinInput.IsBound(g)) ? DolphinInput.DutchGyroHint : null);
         if (dlg.ShowDialog() != true) return;
 
         OptimizerSettings.OverwriteShortcuts = dlg.OverwriteShortcuts;
@@ -337,32 +354,29 @@ public partial class GameOptimizerView : UserControl
 
     private void RefreshMasks()
     {
-        foreach (var game in _games)
-        {
-            if (game.GridBytes is null && game.WideBytes is null) continue;
-            var profile = ProfileOf(game);
-            if (profile is not null)
-                ApplyPreview(game, profile);
-        }
+        if (GameList.SelectedItem is OptimizerGame game) ShowGame(game);
     }
 
     private async Task OptimizeAsync(IReadOnlyList<OptimizerGame> games)
     {
         if (_client is not { IsConnected: true } || _catalog is null)
         {
-            MessageBox.Show("Connect to the Steam Deck first.", "Optimize");
+            MessageBox.Show("Connect to the Steam Deck first.", "Sync to Steam");
             return;
         }
         if (_busy) return;
         if (!_games.Any(g => g.Selected))
         {
-            MessageBox.Show("Select at least one game.", "Optimize");
+            MessageBox.Show("Select at least one game.", "Sync to Steam");
             return;
         }
 
         if (_scanTask is { IsCompleted: false })
             await _scanTask;
 
+        _batch?.Cancel();
+        _choiceCts?.Cancel();
+        _coverCts?.Cancel();
         _busy = true;
         var catalog = _catalog;
         var client = _client;
@@ -374,7 +388,7 @@ public partial class GameOptimizerView : UserControl
         ShowProgress(new OptimizeProgress
         {
             Title = "Prepare Steam",
-            Detail = "Starting… checking Deck session and pausing Steam.",
+            Detail = "Checking the Deck session and selected games…",
             Indeterminate = true
         });
         OptimizeReport? report = null;
@@ -389,7 +403,7 @@ public partial class GameOptimizerView : UserControl
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "Optimize");
+            MessageBox.Show(ex.Message, "Sync to Steam");
         }
         finally
         {
@@ -397,7 +411,7 @@ public partial class GameOptimizerView : UserControl
             HideProgress();
         }
         if (report is { Errors.Count: > 0 })
-            MessageBox.Show(string.Join(Environment.NewLine, report.Errors.Take(8)), "Optimize");
+            MessageBox.Show(string.Join(Environment.NewLine, report.Errors.Take(8)), "Sync to Steam");
     }
 
     private void ShowProgress(OptimizeProgress p)
@@ -505,42 +519,70 @@ public partial class GameOptimizerView : UserControl
         var win = new PickLaunchWindow(game) { Owner = Window.GetWindow(this) };
         if (win.ShowDialog() != true || win.Chosen is null) return;
         ExtraShortcuts.ApplyLaunch(game, win.Chosen);
+        game.Selected = game.Ready;
         Persist();
         ShowGame(game);
     }
 
-    private void Filter_Changed(object sender, SelectionChangedEventArgs e) => _view.Refresh();
-
-    private void SelectAll_Click(object sender, RoutedEventArgs e)
+    public void ShowFilter(int index)
     {
-        var on = SelectAllBox.IsChecked == true;
-        foreach (var item in _view.Cast<object>())
+        SearchBox.Clear();
+        SystemFilter.SelectedIndex = 0;
+        StateFilter.SelectedIndex = index;
+        RefreshView();
+    }
+
+    private void Filter_Changed(object sender, SelectionChangedEventArgs e) => RefreshView();
+
+    private void RefreshView()
+    {
+        if (_view == null) return;
+        _view.Refresh();
+        Summary.Text = LibraryManager.Summary(_games, _view.Count);
+        EmptyMessage.Visibility = _view.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyMessage.Text = _games.Count == 0 ? "Add a folder in Files or scan your Deck to get started."
+            : "No titles match. Try All titles or clear your search.";
+        if (_view.Count > 0 && GameList.SelectedIndex < 0) GameList.SelectedIndex = 0;
+    }
+
+    private void SelectVisible_Click(object sender, RoutedEventArgs e) => SelectVisible(true, true);
+    private void ClearSelection_Click(object sender, RoutedEventArgs e) => SelectVisible(false, true);
+    private void SelectAll_Click(object sender, RoutedEventArgs e) => SelectVisible(SelectAllBox.IsChecked == true, false);
+
+    private void SelectVisible(bool select, bool replace)
+    {
+        var visible = _view.Cast<OptimizerGame>().ToHashSet();
+        _changingSelection = true;
+        try
         {
-            if (item is not OptimizerGame game || game.OptimizeLocked) continue;
-            game.Selected = on;
+            foreach (var game in _games)
+                if (replace || visible.Contains(game))
+                    game.Selected = select && visible.Contains(game) && game.Ready;
         }
+        finally { _changingSelection = false; }
+        RefreshView();
         Persist();
     }
 
     private void Search_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) _view.Refresh();
+        if (e.Key == Key.Escape) SearchBox.Clear();
+        if (e.Key == Key.Enter) RefreshView();
     }
 
-    private bool FilterGame(object obj)
+    private bool FilterGame(object obj) => obj is OptimizerGame game &&
+        LibraryManager.Matches(game, StateFilter.SelectedIndex, SystemFilter.SelectedItem as string, SearchBox.Text);
+
+    private async void SetPlatform_Click(object sender, RoutedEventArgs e)
     {
-        if (obj is not OptimizerGame game) return false;
-        if (SystemFilter.SelectedItem is string system &&
-            system != "All systems" &&
-            !string.Equals(game.SystemName, system, StringComparison.OrdinalIgnoreCase))
-            return false;
-        var q = SearchBox.Text?.Trim();
-        if (string.IsNullOrEmpty(q)) return true;
-        return game.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               game.FileName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               game.SystemName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               game.KindText.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-               game.TagsText.Contains(q, StringComparison.OrdinalIgnoreCase);
+        if (GameList.SelectedItem is not OptimizerGame game || _client == null || _scanning ||
+            PlatformChoice.SelectedItem is not SystemProfile profile) return;
+        try
+        {
+            LibraryManager.SetSystem(_client, game, profile.Id == "" ? null : profile);
+            await ScanLibraryAsync();
+        }
+        catch (Exception ex) { HintText.Text = ex.Message; }
     }
 
     private void Game_Changed(object sender, SelectionChangedEventArgs e) =>
@@ -550,21 +592,96 @@ public partial class GameOptimizerView : UserControl
     {
         if (GameList.SelectedItem is not OptimizerGame game || game.OptimizeLocked) return;
         var name = NameBox.Text?.Trim();
-        if (!string.IsNullOrEmpty(name))
+        var query = QueryBox.Text?.Trim();
+        if (!string.IsNullOrEmpty(name) && name != game.DisplayName)
+        {
+            if (string.IsNullOrEmpty(query) || query == game.DisplayName || query == LibraryManager.SearchTitle(game.DisplayName))
+                QueryBox.Text = query = LibraryManager.SearchTitle(name);
             game.DisplayName = name;
-        game.SearchQuery = QueryBox.Text?.Trim() ?? game.SearchQuery;
+        }
+        game.SearchQuery = query ?? game.SearchQuery;
         Remember(game);
+    }
+
+    private async Task CheckDirectoryAsync()
+    {
+        try
+        {
+            await RecompDirectory.RefreshAsync();
+            RecompButton.Content = RecompDirectory.ButtonText;
+            if (StateFilter.SelectedIndex is 8 or 9) RefreshView();
+            else if ((GameList.SelectedItem as OptimizerGame) is { } game) RecompInfo.Text = NativeRecomp.Description(game);
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+    }
+
+    private void Recomps_Click(object sender, RoutedEventArgs e)
+    {
+        new RecompWindow { Owner = Window.GetWindow(this) }.ShowDialog();
+        RecompButton.Content = RecompDirectory.ButtonText;
+        RefreshView();
+    }
+
+    private async void CheckPads_Click(object sender, RoutedEventArgs e)
+    {
+        var client = _client;
+        if ((GameList.SelectedItem as OptimizerGame) is not { } game) return;
+        if (client?.IsConnected != true) { PadReport.Text = "Connect to the Deck first."; return; }
+        CheckPads.IsEnabled = false;
+        PadReport.Text = "Reading SDL gamepads on the Deck…";
+        try
+        {
+            var report = await Task.Run(() => NativeRecomp.CheckGamepads(client, game));
+            if ((GameList.SelectedItem as OptimizerGame) == game) PadReport.Text = report;
+        }
+        catch (Exception ex) { if ((GameList.SelectedItem as OptimizerGame) == game) PadReport.Text = ex.Message; }
+        finally { CheckPads.IsEnabled = true; }
+    }
+
+    private void LaunchMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || GameList.SelectedItem is not OptimizerGame { CanSelect: true } game) return;
+        if (sender == NativeBox)
+        {
+            game.PreferNative = NativeBox.IsChecked == true;
+            game.Selected = game.Ready;
+        }
+        else game.AutoGamepads = GamepadsBox.IsChecked == true;
+        Persist();
+        RefreshView();
+        ShowGame(GameList.SelectedItem as OptimizerGame);
     }
 
     private async void ShowGame(OptimizerGame? game)
     {
+        _choiceCts?.Cancel();
         _coverCts?.Cancel();
+        ArtworkGrid.Visibility = game is { NeedsSystem: false } ? Visibility.Visible : Visibility.Collapsed;
+        ArtTabs.Visibility = ArtworkGrid.Visibility;
+        PlatformPanel.Visibility = Visibility.Collapsed;
+        LaunchButton.Visibility = game?.HasLaunchChoices == true && !game.OptimizeLocked ? Visibility.Visible : Visibility.Collapsed;
+        RecompInfo.Text = game == null ? "" : NativeRecomp.Description(game);
+        RecompInfo.Visibility = RecompInfo.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NativeBox.Visibility = game is { HasRecomp: true, CanSelect: true } ? Visibility.Visible : Visibility.Collapsed;
+        NativeBox.IsChecked = game?.UseRecomp == true;
+        GamepadsBox.Visibility = game is { ManageGamepads: true, CanSelect: true } ? Visibility.Visible : Visibility.Collapsed;
+        GamepadsBox.IsChecked = game?.AutoGamepads == true;
+        CheckPads.Visibility = game?.ManageGamepads == true ? Visibility.Visible : Visibility.Collapsed;
+        PadReport.Text = "";
+        SourcePath.Text = game?.RomPath ?? "";
+        if (game is { IsRom: true, OptimizeLocked: false } && SystemCatalog.Candidates(game.FileName) is { Count: > 1 } options)
+        {
+            PlatformPanel.Visibility = Visibility.Visible;
+            PlatformChoice.ItemsSource = options.Prepend(new SystemProfile { Name = "Automatic" }).ToList();
+            PlatformChoice.SelectedItem = options.FirstOrDefault(p => p.Id == game.SystemId);
+            if (PlatformChoice.SelectedIndex < 0) PlatformChoice.SelectedIndex = 0;
+        }
         CoverImage.Source = null;
         WideImage.Source = null;
         HeroImage.Source = null;
         LogoImage.Source = null;
         IconImage.Source = null;
-        if (game is null)
+        if (game is null || game.NeedsSystem)
         {
             NameBox.Text = "";
             QueryBox.Text = "";
@@ -573,7 +690,7 @@ public partial class GameOptimizerView : UserControl
             SearchArtBtn.IsEnabled = false;
             ArtTabs.IsEnabled = false;
             MetaText.Text = "";
-            NoteText.Text = "";
+            NoteText.Text = game?.Note ?? "";
             ClearArtLists();
             return;
         }
@@ -584,107 +701,94 @@ public partial class GameOptimizerView : UserControl
         QueryBox.IsEnabled = !game.OptimizeLocked;
         SearchArtBtn.IsEnabled = !game.OptimizeLocked;
         ArtTabs.IsEnabled = !game.OptimizeLocked;
-        MetaText.Text = string.IsNullOrEmpty(game.Target)
-            ? $"{game.SystemName} · {game.FpsText} · geen emulator"
-            : $"{game.SystemName} · {game.FpsText} · {game.EmulatorName}\n{game.Target}";
+        MetaText.Text = !game.UseRecomp && string.IsNullOrEmpty(game.Target)
+            ? $"{game.SystemName} · {game.FpsText} · no launcher"
+            : $"{game.SystemName} · {game.FpsText} · {game.LaunchLabel}";
         NoteText.Text = game.OptimizeLocked
-            ? (string.IsNullOrWhiteSpace(game.Note) ? "Locked — skipped by Optimize." : game.Note + " · Locked")
+            ? (string.IsNullOrWhiteSpace(game.Note) ? "Locked — skipped during sync." : game.Note + " · Locked")
             : game.Note;
 
         var cts = new CancellationTokenSource();
         _coverCts = cts;
-        if (game.Cover is not null)
+        try
         {
+            ClearArtLists();
             CoverImage.Source = game.Cover as ImageSource;
-            WideImage.Source = game.CoverWide as ImageSource;
-            HeroImage.Source = game.Hero as ImageSource;
-            LogoImage.Source = game.Logo as ImageSource;
-            IconImage.Source = game.Icon as ImageSource;
+            if (game.GridBytes != null) await PreviewAsync(game, cts.Token);
+            if (cts.IsCancellationRequested || game.OptimizeLocked || !LibraryPaths.Current.AutoCovers) return;
+            if (game.GridBytes != null) await LoadExtrasAsync(game, cts.Token);
+            if (cts.IsCancellationRequested) return;
             BindArtTabs(game);
-            if (game.ArtworkChoices.Count == 0)
-                _ = LoadChoicesAsync(game, cts.Token);
-            if (game.Hero is null)
-                _ = LoadExtrasAsync(game, cts.Token);
-            return;
+            if (game.GridBytes != null && game.ArtworkChoices.Count == 0) await LoadChoicesAsync(game, cts.Token);
         }
-
-        await LoadCoverAsync(game, cts.Token, extras: true);
-        if (!cts.IsCancellationRequested && ReferenceEquals(GameList.SelectedItem, game))
-            BindArtTabs(game);
-        _ = LoadChoicesAsync(game, cts.Token);
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!cts.IsCancellationRequested) NoteText.Text = ex.Message; }
     }
 
-    private async Task PrefetchCoversAsync()
+    private async void Fill_Click(object sender, RoutedEventArgs e)
     {
-        var games = _games.ToList();
-        var needsCover = games.Any(g =>
-            g.Cover is null &&
-            (g.GridBytes is { Length: > 0 } ||
-             g.SteamAppId != 0 ||
-             !string.IsNullOrEmpty(g.SelectedGridUrl) ||
-             OptimizerSettings.HasSteamGridDb));
-        if (!needsCover) return;
-        using var gate = new SemaphoreSlim(3);
-        await Task.WhenAll(games.Select(async game =>
-        {
-            await gate.WaitAsync();
-            try
-            {
-                if (game.Cover is not null) return;
-                await LoadCoverAsync(game, CancellationToken.None, extras: false);
-            }
-            catch
-            {
-                /* cover is optioneel */
-            }
-            finally
-            {
-                gate.Release();
-            }
-        }));
-        Persist();
+        if (_batch is { IsCancellationRequested: false }) { _batch.Cancel(); return; }
+        await PrefetchCoversAsync(true);
     }
 
-    private async Task LoadCoverAsync(OptimizerGame game, CancellationToken ct, bool extras)
+    private async Task PrefetchCoversAsync(bool manual = false)
+    {
+        _batch?.Cancel();
+        var batch = _batch = new CancellationTokenSource();
+        var ct = batch.Token;
+        FillButton.Content = "Stop lookup";
+        var games = manual ? _view.Cast<OptimizerGame>().ToList() : _games.ToList();
+        try
+        {
+            foreach (var game in games.Where(g => g.GridBytes != null && g.Cover == null))
+            {
+                ct.ThrowIfCancellationRequested();
+                Thumbnail(game);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+            }
+            await ArtworkClient.FillMissingAsync(games, ct, Thumbnail,
+                (n, total) => Summary.Text = $"Finding covers   ·   {n} of {total}", manual);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { HintText.Text = ex.Message; }
+        finally
+        {
+            if (_batch == batch)
+            {
+                _batch = null;
+                FillButton.Content = "Find covers";
+                if (_client is { IsConnected: true }) Persist();
+                RefreshView();
+                StatusChanged?.Invoke(Summary.Text);
+            }
+        }
+    }
+
+    private void Thumbnail(OptimizerGame game)
+    {
+        if (game.GridBytes == null) return;
+        try { game.Cover = ToBitmap(game.GridBytes, 132); }
+        catch { game.HasArtwork = false; return; }
+        if (!ReferenceEquals(GameList.SelectedItem, game)) return;
+        if (QueryBox.IsKeyboardFocusWithin || NameBox.IsKeyboardFocusWithin)
+            CoverImage.Source = game.Cover as ImageSource;
+        else ShowGame(game);
+    }
+
+    private async Task PreviewAsync(OptimizerGame game, CancellationToken ct)
     {
         var profile = ProfileOf(game);
-        if (profile is null) return;
-        // Apps always search by catalog title — never a polluted SearchQuery / rename.
-        var query = ArtworkClient.ArtworkSearchQuery(game);
-        byte[]? grid = game.GridBytes;
-        byte[]? wide = game.WideBytes;
-        if (grid is null && game.SteamAppId != 0 && _client is { IsConnected: true })
-        {
-            try { grid = SteamGridArt.ReadPortrait(_client, game.SteamAppId); }
-            catch { /* cover is optioneel */ }
-        }
-        if (grid is null && !string.IsNullOrEmpty(game.SelectedGridUrl))
-            grid = await ArtworkClient.DownloadAsync(game.SelectedGridUrl, ct);
-        if (wide is null && !string.IsNullOrEmpty(game.SelectedWideUrl))
-            wide = await ArtworkClient.DownloadAsync(game.SelectedWideUrl, ct);
-        if (grid is null)
-        {
-            var art = await ArtworkClient.FindAsync(query, profile, ct);
-            if (art?.GameId is int id) game.SteamGridDbId = id;
-            if (!string.IsNullOrEmpty(ArtworkClient.LastError) && art is null)
-                game.Note = ArtworkClient.LastError;
-            if (grid is null && art?.GridUrl is not null)
-                grid = await ArtworkClient.DownloadAsync(art.GridUrl, ct);
-            if (wide is null && art?.WideUrl is not null)
-                wide = await ArtworkClient.DownloadAsync(art.WideUrl, ct);
-            game.SelectedGridUrl ??= art?.GridUrl;
-            game.SelectedWideUrl ??= art?.WideUrl;
-            game.SelectedHeroUrl ??= art?.HeroUrl;
-            game.SelectedLogoUrl ??= art?.LogoUrl;
-            game.SelectedIconUrl ??= art?.IconUrl;
-            game.ArtworkSource = art?.Source ?? game.ArtworkSource;
-        }
+        if (game.WideBytes == null && LibraryPaths.Current.AutoCovers && !game.OptimizeLocked)
+            game.WideBytes = await ArtworkClient.DownloadAsync(game.SelectedWideUrl, ct);
         if (ct.IsCancellationRequested) return;
-        game.GridBytes = grid ?? game.GridBytes;
-        game.WideBytes = wide ?? game.WideBytes;
-        ApplyPreview(game, profile);
-        if (extras)
-            await LoadExtrasAsync(game, ct);
+        var portrait = game.GridBytes;
+        var landscape = game.WideBytes ?? portrait;
+        var pair = await Task.Run(() => (
+            ToBitmap(CoverMask.Portrait(portrait, profile, game.IsRomHack, game.IsTranslation), 270),
+            ToBitmap(CoverMask.Landscape(landscape, profile, game.IsRomHack, game.IsTranslation), 410)), ct);
+        if (ct.IsCancellationRequested || !ReferenceEquals(GameList.SelectedItem, game)) return;
+        CoverImage.Source = pair.Item1;
+        WideImage.Source = pair.Item2;
     }
 
     private async Task LoadExtrasAsync(OptimizerGame game, CancellationToken ct)
@@ -767,51 +871,34 @@ public partial class GameOptimizerView : UserControl
     {
         if (GameList.SelectedItem is not OptimizerGame game || game.OptimizeLocked) return;
         game.SearchQuery = QueryBox.Text?.Trim() ?? game.DisplayName;
-        game.SteamGridDbId = null;
-        game.SelectedGridUrl = null;
-        game.SelectedWideUrl = null;
-        game.SelectedHeroUrl = null;
-        game.SelectedLogoUrl = null;
-        game.SelectedIconUrl = null;
-        game.GridBytes = null;
-        game.WideBytes = null;
-        game.HeroBytes = null;
-        game.LogoBytes = null;
-        game.IconBytes = null;
-        game.Cover = null;
-        game.Hero = null;
-        game.Logo = null;
-        game.Icon = null;
-        game.ArtworkChoices.Clear();
-        ClearArtLists();
-        await LoadCoverAsync(game, CancellationToken.None, extras: true);
-        await LoadChoicesAsync(game, CancellationToken.None);
-        Remember(game);
+        _choiceCts?.Cancel();
+        _coverCts?.Cancel();
+        var cts = _coverCts = new CancellationTokenSource();
+        NoteText.Text = "Looking for artwork…";
+        try
+        {
+            if (!await ArtworkClient.LoadCoverAsync(game, cts.Token, replace: true, manual: true))
+            {
+                if (!cts.IsCancellationRequested) NoteText.Text = "No matching cover. Try a different title. Existing artwork kept.";
+                return;
+            }
+            ClearArtLists();
+            game.Cover = ToBitmap(game.GridBytes!, 132);
+            await PreviewAsync(game, cts.Token);
+            await LoadExtrasAsync(game, cts.Token);
+            await LoadChoicesAsync(game, cts.Token);
+            if (!cts.IsCancellationRequested) NoteText.Text = game.ArtworkSource;
+            Remember(game);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!cts.IsCancellationRequested) NoteText.Text = ex.Message; }
     }
 
     private async Task LoadChoicesAsync(OptimizerGame game, CancellationToken ct)
     {
-        var profile = ProfileOf(game);
-        if (profile is null) return;
         try
         {
-            var choices = new List<ArtworkChoice>();
-            var query = ArtworkClient.ArtworkSearchQuery(game);
-            var steamId = await ArtworkClient.ResolveSteamStoreIdAsync(query, game.SteamGridDbId, ct);
-            if (steamId is int sid && !ct.IsCancellationRequested)
-                choices.AddRange(await ArtworkClient.ListSteamStoreAsync(sid, ct));
-
-            if (OptimizerSettings.HasSteamGridDb)
-            {
-                var id = game.SteamGridDbId ??
-                         await ArtworkClient.FindGameIdAsync(query, profile, ct);
-                if (id is int sgdb && !ct.IsCancellationRequested)
-                {
-                    game.SteamGridDbId = sgdb;
-                    choices.AddRange(await ArtworkClient.ListAllAsync(sgdb, ct));
-                }
-            }
-
+            var choices = await ArtworkGallery.SearchAsync(game, ct);
             if (choices.Count == 0 || ct.IsCancellationRequested) return;
             game.ArtworkChoices.Clear();
             game.ArtworkChoices.AddRange(choices.Take(100));
@@ -883,66 +970,41 @@ public partial class GameOptimizerView : UserControl
         await ApplyPackAsync(pack);
     }
 
-    private async Task ApplyPackAsync(ArtworkPack pack)
-    {
-        if (GameList.SelectedItem is not OptimizerGame game || game.OptimizeLocked) return;
-        foreach (var piece in pack.Pieces)
-            await ApplyChoiceAsync(game, piece);
-    }
+    private Task ApplyPackAsync(ArtworkPack pack) => ApplyChoicesAsync(pack.Pieces);
 
     private async void Art_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (_bindingArt) return;
-        if (sender is not ListBox box || box.SelectedItem is not ArtworkChoice choice) return;
-        if (GameList.SelectedItem is not OptimizerGame game || game.OptimizeLocked) return;
-        await ApplyChoiceAsync(game, choice);
+        if (_bindingArt || sender is not ListBox { SelectedItem: ArtworkChoice choice }) return;
+        await ApplyChoicesAsync([choice]);
     }
 
-    private async Task ApplyChoiceAsync(OptimizerGame game, ArtworkChoice choice)
+    private CancellationTokenSource? _choiceCts;
+
+    private async Task ApplyChoicesAsync(IEnumerable<ArtworkChoice> choices)
     {
-        if (game.OptimizeLocked) return;
-        var bytes = await ArtworkClient.DownloadAsync(choice.Url, CancellationToken.None);
-        switch (choice.Kind)
+        if (GameList.SelectedItem is not OptimizerGame game || game.OptimizeLocked) return;
+        _choiceCts?.Cancel();
+        var cts = _choiceCts = new CancellationTokenSource();
+        try
         {
-            case "hero":
-                if (string.Equals(game.SelectedHeroUrl, choice.Url, StringComparison.Ordinal)) return;
-                game.SelectedHeroUrl = choice.Url;
-                game.HeroBytes = bytes;
-                game.Hero = bytes is { Length: > 0 } ? ToBitmap(bytes) : game.Hero;
-                HeroImage.Source = game.Hero as ImageSource;
-                Remember(game);
-                return;
-            case "logo":
-                if (string.Equals(game.SelectedLogoUrl, choice.Url, StringComparison.Ordinal)) return;
-                game.SelectedLogoUrl = choice.Url;
-                game.LogoBytes = bytes;
-                game.Logo = bytes is { Length: > 0 } ? ToBitmap(bytes) : game.Logo;
-                LogoImage.Source = game.Logo as ImageSource;
-                Remember(game);
-                return;
-            case "icon":
-                if (string.Equals(game.SelectedIconUrl, choice.Url, StringComparison.Ordinal)) return;
-                game.SelectedIconUrl = choice.Url;
-                game.IconBytes = bytes;
-                game.Icon = bytes is { Length: > 0 } ? ToBitmap(bytes) : game.Icon;
-                IconImage.Source = game.Icon as ImageSource;
-                Remember(game);
-                return;
-            case "wide":
-                if (string.Equals(game.SelectedWideUrl, choice.Url, StringComparison.Ordinal)) return;
-                game.SelectedWideUrl = choice.Url;
-                game.WideBytes = bytes;
-                break;
-            default:
-                if (string.Equals(game.SelectedGridUrl, choice.Url, StringComparison.Ordinal)) return;
-                game.SelectedGridUrl = choice.Url;
-                game.GridBytes = bytes;
-                break;
+            var ok = await ArtworkGallery.ApplyAsync(game, choices,
+                () => ReferenceEquals(GameList.SelectedItem, game), cts.Token);
+            if (!ReferenceEquals(GameList.SelectedItem, game) || cts.IsCancellationRequested) return;
+            if (!ok) { NoteText.Text = "Could not load the selection. Previous artwork kept."; return; }
+            if (game.HeroBytes != null) game.Hero = ToBitmap(game.HeroBytes);
+            if (game.LogoBytes != null) game.Logo = ToBitmap(game.LogoBytes);
+            if (game.IconBytes != null) game.Icon = ToBitmap(game.IconBytes);
+            ApplyPreview(game, ProfileOf(game));
+            Remember(game);
+            NoteText.Text = "Selection saved for the next Steam sync.";
         }
-        var profile = ProfileOf(game);
-        if (profile is not null)
-            ApplyPreview(game, profile);
-        Remember(game);
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (!cts.IsCancellationRequested) NoteText.Text = ex.Message; }
+        finally
+        {
+            if (_choiceCts == cts) _choiceCts = null;
+            cts.Dispose();
+        }
     }
 
     private void ArtPanel_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -967,11 +1029,11 @@ public partial class GameOptimizerView : UserControl
 
     private void Game_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_changingSelection) return;
         if (e.PropertyName is nameof(OptimizerGame.Selected) or nameof(OptimizerGame.DisplayName)
             or nameof(OptimizerGame.OptimizeLocked))
         {
-            if (sender is OptimizerGame game)
-                OptimizerPicks.Remember(game);
+            Summary.Text = LibraryManager.Summary(_games, _view.Count);
             Persist();
             if (e.PropertyName == nameof(OptimizerGame.OptimizeLocked) &&
                 sender is OptimizerGame locked &&
@@ -982,12 +1044,12 @@ public partial class GameOptimizerView : UserControl
 
     private void Remember(OptimizerGame game)
     {
-        OptimizerPicks.Remember(game);
         Persist();
     }
 
     private void Persist()
     {
+        if (_client is not { IsConnected: true }) return;
         OptimizerPicks.RememberAll(_games);
         OptimizerLibraryCache.Save(CacheKey(), CacheHost(), _games);
     }
@@ -1006,19 +1068,15 @@ public partial class GameOptimizerView : UserControl
 
     private string CacheHost() => _client?.ActiveProfile?.Host ?? "";
 
-    private static SystemProfile ProfileOf(OptimizerGame game) =>
-        SystemCatalog.FromFolder(game.FolderName) ??
-        SystemCatalog.Extra.FirstOrDefault(p =>
-            p.Id.Equals(game.SystemId, StringComparison.OrdinalIgnoreCase)) ??
-        SystemCatalog.All.FirstOrDefault(p => p.Id == game.SystemId) ??
-        SystemCatalog.Unknown(game.FolderName);
+    private static SystemProfile ProfileOf(OptimizerGame game) => ArtworkGallery.Profile(game);
 
-    private static BitmapImage ToBitmap(byte[] png)
+    private static BitmapImage ToBitmap(byte[] png, int width = 0)
     {
         var bmp = new BitmapImage();
         using var ms = new MemoryStream(png);
         bmp.BeginInit();
         bmp.CacheOption = BitmapCacheOption.OnLoad;
+        if (width > 0) bmp.DecodePixelWidth = width;
         bmp.StreamSource = ms;
         bmp.EndInit();
         bmp.Freeze();

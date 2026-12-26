@@ -7,19 +7,9 @@ namespace Sesame.Services.GameOptimizer;
 public static class RomNameCleaner
 {
     private static readonly Regex TitleId = new(@"0[1-9A-Fa-f][0-9A-Fa-f]{14}", RegexOptions.Compiled);
-    private static readonly Regex BracketJunk = new(
-        @"\s*[\(\[]\s*(USA|U|EUR|Europe|Japan|JPN|J|World|W|En|En,Fr|En,Es|Rev\s*\d+|Rev\s*[A-Z]|v\s*\d+(\.\d+)?|Unl|Proto|Beta|Sample|Demo|Disc\s*\d+|Disk\s*\d+)\s*[\)\]]",
+    private static readonly Regex Metadata = new(
+        @"^(?:(?:USA|US|U|EUR|Europe|Japan|JPN|J|World|W|UK|Australia|France|Germany|Spain|Italy|Korea|China|Canada|Brazil|Netherlands|Asia|En|Fr|De|Es|Ja|It)(?:\s*,\s*\w+)*|[a-z]{2}(?:\s*,\s*[a-z]{2})+|Rev(?:ision)?\s*[\da-z]+|v\s*\d+(?:\.\d+)*|Unl|Proto|Beta|Sample|Demo|Disc\s*\d+(?:\s+of\s+\d+)?|Disk\s*\d+|!|[bhtf]\d+|t[+-].*|[A-F0-9]{8}|(?:no-?intro|redump|goodset|tosec|trurip).*|BASE|RomFS)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex DumpTags = new(
-        @"\s*[\(\[][^\)]*(nointro|no-intro|redump|goodset|tosec|trurip)[^\)]*[\)\]]",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex LangList = new(
-        @"\s*[\(\[]\s*[A-Za-z]{2}(?:\s*,\s*[A-Za-z]{2})+\s*[\)\]]",
-        RegexOptions.Compiled);
-    private static readonly Regex TrailingLangList = new(
-        @"\s+[A-Za-z]{2}(?:\s*,\s*[A-Za-z]{2})+\s*$",
-        RegexOptions.Compiled);
-
     private static readonly HashSet<string> SkipExt = new(StringComparer.OrdinalIgnoreCase)
     {
         ".txt", ".xml", ".json", ".md", ".nfo", ".jpg", ".jpeg", ".png", ".gif", ".webp",
@@ -84,15 +74,18 @@ public static class RomNameCleaner
     {
         var stem = Path.GetFileNameWithoutExtension(fileName);
         stem = TitleId.Replace(stem, "");
-        stem = stem.Replace('_', ' ').Replace('.', ' ');
-        stem = DumpTags.Replace(stem, "");
-        stem = BracketJunk.Replace(stem, "");
-        stem = LangList.Replace(stem, "");
-        stem = Regex.Replace(stem, @"\s*[\(\[][!bhtf][^\)\]]*[\)\]]", "", RegexOptions.IgnoreCase);
-        stem = Regex.Replace(stem, @"[!_\[\]\(\)]+", " ");
-        stem = TrailingLangList.Replace(stem, "");
-        stem = Regex.Replace(stem, @"\s+", " ").Trim(" -".ToCharArray());
-        var cleaned = StoreGame.CleanTitle(stem);
-        return string.IsNullOrWhiteSpace(cleaned) ? stem : cleaned;
+        stem = Regex.Replace(stem, @"^\s*\d{4,5}\s*[-_]\s*", "");
+        stem = Regex.Replace(stem, @"[\[(]([^\[\]()]*?)[\])]", m =>
+        {
+            var tag = m.Groups[1].Value.Trim();
+            if (tag.Length == 0 || Metadata.IsMatch(tag) || SystemCatalog.FromFolder(tag) != null)
+                return " ";
+            if (StoreGame.LooksLikeTranslation(m.Value)) return " (NL)";
+            return " " + tag;
+        });
+        stem = Regex.Replace(stem, @"(?:^|\s)[A-Za-z]{2}(?:\s*,\s*[A-Za-z]{2})+\s*$", "");
+        stem = Regex.Replace(stem.Replace('_', ' ').Replace('.', ' '), @"\s+", " ").Trim(' ', '-');
+        stem = Regex.Replace(stem, @"^(.+), (The|An|A)(?= - |$)", "$2 $1", RegexOptions.IgnoreCase);
+        return stem;
     }
 }

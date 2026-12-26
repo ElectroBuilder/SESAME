@@ -13,6 +13,19 @@ public sealed class LibraryPaths
     public static LibraryPaths Current { get; private set; } = new();
 
     public string RomsRoot { get; set; } = "/home/deck/Emulation/roms";
+    public List<string> ScanFolders { get; set; } = [];
+    public Dictionary<string, string> SystemChoices { get; set; } = new();
+    public bool AutoScan { get; set; } = true;
+    public bool AutoCovers { get; set; } = true;
+
+    public static List<string> ParseScanFolders(string? text) =>
+        (text ?? "").Split('\n').Select(Norm)
+            .Where(s => s.StartsWith('/') && s.Length > 1 && !s.Split('/').Contains(".."))
+            .Distinct(StringComparer.Ordinal).ToList();
+
+    public static string ChoiceKey(DeckClient client, string path) =>
+        (client.ActiveProfile?.Id ?? "local") + "|" + path;
+
     /// <summary>Real Hydra game folders live here on Deck; Games/Hydra was often empty.</summary>
     public string HydraRoot { get; set; } = "/home/deck/Hydra";
     public string LutrisRoot { get; set; } = "/home/deck/Games/Lutris";
@@ -88,8 +101,10 @@ public sealed class LibraryPaths
         Current.Normalize();
         var path = FilePath();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, JsonSerializer.Serialize(Current, Json));
-        AppDataPaths.RestrictFile(path);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(Current, Json));
+        AppDataPaths.RestrictFile(temp);
+        File.Move(temp, path, overwrite: true);
         if (syncLaunchers)
         {
             LaunchConfigStore.Current.RomsRoot = Current.RomsRoot;
@@ -155,6 +170,8 @@ public sealed class LibraryPaths
     private void Normalize()
     {
         RomsRoot = Norm(RomsRoot);
+        ScanFolders = ParseScanFolders(string.Join("\n", ScanFolders ?? []));
+        SystemChoices ??= new();
         HydraRoot = Norm(HydraRoot);
         LutrisRoot = Norm(LutrisRoot);
         OtherGamesRoot = Norm(OtherGamesRoot);

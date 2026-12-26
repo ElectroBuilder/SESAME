@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.13.0 — 2026-12-26
+
+This release includes the library and workspace improvements developed since v0.10.12. Open Settings → Updates to install it on Windows or Steam Deck. Close your emulator before saving Mii changes and keep a backup.
+
+### What's new on both platforms
+
+- Open the Wii and Eden Mii editor on Steam Deck in Desktop Mode and Game Mode. Both apps share the editing flow, local history, record and database transfers, verified saves and backup recovery.
+- Include native Linux 3D previews. Give new Eden Miis neutral proportions, preserve body fields in basic edits and correct Wii eye height and brow rotation.
+- Share the Store queue, download and install actions, destination review, mod toggling and file ownership checks across Windows and SteamOS.
+- Browse Steam and SteamGridDB artwork in both apps. Apply individual images or complete sets and preview cover masks on Deck.
+- Import mixed folders or individual games on both platforms. Open a terminal, install local mods, apply ROM patches and review Dutch translations from the Deck.
+
+### Store, files and settings
+
+- Search by game, system, alias or keywords in the Store. Browse cached results and local packs, filter by source, status or type and stop an active search. Queued installations keep the game chosen when queued.
+- Download packs in the native Deck app. Review the destination for supported Switch and disc packs. Keep existing files and stage unrecognized disc layouts for review.
+- Search, sort and select files in both apps. Resolve relative paths, show hidden items on demand and keep both copies when names collide. Skip nested links in folder copies.
+- Find settings across nine categories, discover ROM folders on internal storage and removable media, validate paths and refresh the library when configuration changes.
+- Edit Wii and Eden Miis in local drafts with search, duplicate, body controls and up to 64 undo steps. Retain the existing checks before writing emulator data.
+- Search apps and game files with one field. Keep Store games in sync with manual additions and disable unavailable folder actions.
+
+### Library and Steam integration
+
+- Open a shared library from Home on Windows and Steam Deck. Search by title, path or system and jump straight to missing covers, possible duplicates or uncertain matches.
+- Scan mixed folders in place, including standard Emulation/roms locations on mounted Deck SD cards. Use archive contents, headers, playlists and existing EmulationStation metadata when available.
+- Drop files and folders on Home or Library to copy supported games and companions into Inbox. Skip existing files and refresh the library afterwards.
+- Reuse local artwork and search for missing covers in the background. Match regional releases and revisions against a cached Libretro catalogue for each console. SteamGridDB is optional.
+- Review Steam changes before syncing. Work on the most recently active Steam configuration, preserve third-party entries and verify a shortcuts backup before replacement.
+- Refresh the light and dark themes, improve the compact controller view and keep Store search accessible on smaller Windows screens.
+
+### Native games and controllers
+
+- Discover recompilation projects by game or platform and review project updates. Supported native launches require a matching copy of the game.
+- Use automatic controller mapping and Steam Input options for supported games. The Deck can also use SDL controller mappings in Game Mode.
+
 ## 0.10.12 — 2026-09-01
 
 - Make every active gallery section stretch through the available editor height instead of stopping halfway down the panel.

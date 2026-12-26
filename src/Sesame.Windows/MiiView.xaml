@@ -4,7 +4,7 @@
              xmlns:local="clr-namespace:Sesame">
     <UserControl.Resources>
         <DataTemplate x:Key="ChoiceTemplate">
-            <Border Width="154" Height="126" Margin="6" Padding="5"
+            <Border Height="82" Margin="0" Padding="3"
                     Background="{DynamicResource Bg}" CornerRadius="8"
                     BorderBrush="{DynamicResource Border}" BorderThickness="1">
                 <Grid>
@@ -13,7 +13,7 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <Border Background="{DynamicResource PanelAlt}" CornerRadius="5" Padding="2">
-                        <Image Source="{Binding Thumbnail}" Width="140" Height="92" Stretch="Uniform"
+                        <Image Source="{Binding Thumbnail}" Height="53" Stretch="Uniform"
                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="2,4,2,0">
@@ -53,45 +53,45 @@
         </Style>
     </UserControl.Resources>
 
-    <Grid x:Name="Root" Background="{DynamicResource Bg}" Margin="14">
+    <Grid x:Name="Root" Background="{DynamicResource Bg}" Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-
-        <!-- Kept collapsed because the code uses these controls for diagnostics
-             and verified path selection, but the editor no longer exposes the
-             capability/status banner in the normal layout. -->
-        <StackPanel Visibility="Collapsed">
-            <TextBlock x:Name="CapabilityText"/>
-            <TextBlock x:Name="IntegrityText"/>
-            <TextBlock x:Name="PathText"/>
-            <ComboBox x:Name="DatabasePathBox" DisplayMemberPath="Path"
-                      SelectionChanged="DatabasePathBox_SelectionChanged"/>
-        </StackPanel>
-
-        <Border Grid.Row="1" Background="{DynamicResource PanelAlt}" BorderBrush="{DynamicResource Border}"
-                BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
-            <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="Mii maker" FontWeight="SemiBold"/>
-                <TextBlock DockPanel.Dock="Top"
-                           Text="Select a Mii on the left, then choose the real face parts. Changes stay in a draft until saved."
-                           Foreground="{DynamicResource Muted}" Margin="0,3,0,8" TextWrapping="Wrap"/>
-
-                <Grid MinHeight="500">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="220"/>
-                        <ColumnDefinition Width="340"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Grid Grid.Column="0" Margin="0,0,12,0">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <ListBox x:Name="MiiList" Grid.Row="0" SelectionChanged="MiiList_SelectionChanged"
+        <Border Background="{DynamicResource Panel}" CornerRadius="10" Padding="12,10" Margin="0,0,0,10">
+            <StackPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="SaveBtn" Content="Save to emulator…" Click="Save_Click" Style="{StaticResource AccentButton}" Margin="0"/>
+                    <Button DockPanel.Dock="Right" x:Name="DiscardBtn" Content="Discard…" Click="Discard_Click"/>
+                    <ComboBox DockPanel.Dock="Left" x:Name="TargetBox" Width="170" SelectionChanged="TargetBox_SelectionChanged" Margin="0,0,8,0">
+                        <ComboBoxItem Tag="Wii">Dolphin · Wii</ComboBoxItem>
+                        <ComboBoxItem Tag="Eden">Eden · Switch</ComboBoxItem>
+                    </ComboBox>
+                    <Button DockPanel.Dock="Left" x:Name="RefreshBtn" Content="Refresh" Click="Refresh_Click"/>
+                    <TextBlock x:Name="DraftStatus" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" TextWrapping="Wrap" Margin="6,0"/>
+                </DockPanel>
+                <ComboBox x:Name="DatabasePathBox" DisplayMemberPath="Path" Margin="0,8,0,0" Visibility="Collapsed"
+                          SelectionChanged="DatabasePathBox_SelectionChanged"/>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="210"/>
+                <ColumnDefinition Width="288"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border CornerRadius="10" Background="{DynamicResource Panel}" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="0,0,0,8">
+                        <TextBlock x:Name="MiiCount" Text="Miis" FontSize="17" FontWeight="SemiBold" Margin="2,0,0,8"/>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Text="Find" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBox x:Name="MiiQuery" TextChanged="MiiQuery_Changed"/>
+                        </DockPanel>
+                    </StackPanel>
+                    <ListBox x:Name="MiiList" Grid.Row="1" SelectionChanged="MiiList_SelectionChanged"
                                  VerticalAlignment="Stretch" VerticalContentAlignment="Stretch"
                                  KeyboardNavigation.DirectionalNavigation="Cycle"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -100,41 +100,31 @@
                                     <Border Margin="2" Padding="5" CornerRadius="8"
                                             Background="{DynamicResource Bg}" BorderBrush="{DynamicResource Border}"
                                             BorderThickness="1">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Border Width="92" Height="92" Background="{DynamicResource PanelAlt}"
+                                        <DockPanel>
+                                            <Border Width="51" Height="51" Background="{DynamicResource PanelAlt}"
                                                     CornerRadius="6">
                                                 <Image Source="{Binding Image}" Stretch="Uniform"/>
                                             </Border>
                                             <TextBlock Text="{Binding Name}" Margin="8,0,0,0"
                                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                        </StackPanel>
+                                        </DockPanel>
                                     </Border>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,7,0,0">
-                            <Button Content="＋ Mii" Click="CreateMiiCard_Click"
-                                ToolTip="Add a simple Mii to the draft."/>
-                            <Button x:Name="DeleteBtn" Content="Delete Mii" Click="Delete_Click"
-                                    IsEnabled="False" Margin="7,0,0,0"
-                                    ToolTip="Remove the selected Mii from the draft."/>
-                        </StackPanel>
-                    </Grid>
-
-                    <StackPanel Grid.Column="1" Margin="0,0,14,0">
-                        <local:MiiAvatarControl x:Name="AvatarPreview" Height="275" MinWidth="320"
-                                                VerticalAlignment="Top"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                            <TextBlock Text="Target" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <ComboBox x:Name="TargetBox" Width="220" SelectionChanged="TargetBox_SelectionChanged">
-                                <ComboBoxItem Tag="Wii">Dolphin · Wii Mii database</ComboBoxItem>
-                                <ComboBoxItem Tag="Eden">Eden · Switch Mii database</ComboBoxItem>
-                            </ComboBox>
-                            <Button x:Name="RefreshBtn" Content="Refresh" Click="Refresh_Click"/>
-                        </StackPanel>
-                        <TextBlock Text="Name" Foreground="{DynamicResource Muted}" Margin="0,12,0,0"/>
+                    <UniformGrid Grid.Row="2" Columns="2" Margin="0,8,0,0">
+                        <Button x:Name="CreateBtn" Content="+ New" Click="Create_Click" Margin="0,0,4,0"/>
+                        <Button x:Name="DeleteBtn" Content="Remove" Click="Delete_Click" Margin="4,0,0,0"/>
+                    </UniformGrid>
+                </Grid>
+            </Border>
+            <Border Grid.Column="1" Margin="10,0" CornerRadius="10" Background="{DynamicResource Panel}" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <local:MiiAvatarControl x:Name="AvatarPreview" VerticalAlignment="Stretch"/>
+                    <StackPanel Grid.Row="1">
+                        <TextBlock Text="Name" Foreground="{DynamicResource Muted}" Margin="0,8,0,4"/>
                         <TextBox x:Name="NameBox" MaxLength="10" TextChanged="EditorTextChanged"/>
-                        <TextBlock Text="Gender" Foreground="{DynamicResource Muted}" Margin="0,8,0,0"/>
                         <Grid Margin="0,2,0,7">
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                             <RadioButton x:Name="MaleRadio" Grid.Column="0" Content="Male" GroupName="MiiGender" IsChecked="True"
@@ -144,78 +134,181 @@
                                          Style="{StaticResource GenderToggleStyle}"
                                          Height="30" HorizontalContentAlignment="Center" Checked="GenderChanged"/>
                         </Grid>
-                        <Grid Margin="0,4,0,0">
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-                            <Button Grid.Row="0" Grid.Column="0" Content="Randomize" Height="32" Margin="0,0,4,4" Click="Randomize_Click" ToolTip="Choose a complete random valid Mii."/>
-                            <Button x:Name="ApplyBtn" Grid.Row="0" Grid.Column="1" Content="Apply changes" Height="32" Margin="4,0,0,4" IsEnabled="False" Click="Apply_Click"/>
-                            <Button x:Name="SaveBtn" Grid.Row="1" Grid.Column="0" Content="Save to emulator" Height="32" Margin="0,4,4,0" IsEnabled="False" Click="Save_Click"/>
-                            <Button x:Name="DiscardBtn" Grid.Row="1" Grid.Column="1" Content="Discard changes" Height="32" Margin="4,4,0,0" IsEnabled="False" Click="Discard_Click"/>
-                        </Grid>
-                        <Button x:Name="CreateBtn" Visibility="Collapsed" IsEnabled="False" Click="Create_Click"/>
+                        <UniformGrid Columns="2">
+                            <Button x:Name="RandomizeBtn" Content="Randomize" Margin="0,0,4,4" Click="Randomize_Click"/>
+                            <Button x:Name="DuplicateBtn" Content="Duplicate" Margin="4,0,0,4" Click="Duplicate_Click"/>
+                            <Button x:Name="UndoBtn" Content="Undo" Margin="0,4,4,0" Click="Undo_Click"/>
+                            <Button x:Name="RedoBtn" Content="Redo" Margin="4,4,0,0" Click="Redo_Click"/>
+                        </UniformGrid>
                     </StackPanel>
-
-                    <TabControl Grid.Column="2" Margin="0" VerticalAlignment="Stretch" HorizontalAlignment="Stretch">
-                        <TabItem Header="Hair">
-                            <Grid Margin="3">
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="Hair style" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
-                                <ListBox x:Name="HairGallery" Grid.Row="1" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="2" Text="Hair colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" Margin="0,10,0,0"/>
-                                <ListBox x:Name="HairColorGallery" Grid.Row="3" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                            </Grid>
-                        </TabItem>
-                        <TabItem Header="Eyes">
-                            <Grid Margin="3">
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="Eyes" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="EyeGallery" Grid.Row="1" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="2" Text="Eye colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="EyeColorGallery" Grid.Row="3" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="4" Text="Eyebrows" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="EyebrowGallery" Grid.Row="5" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="6" Text="Eyebrow colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="EyebrowColorGallery" Grid.Row="7" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="8" Text="Glasses" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="GlassesGallery" Grid.Row="9" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="10" Text="Glasses colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="GlassesColorGallery" Grid.Row="11" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                            </Grid>
-                        </TabItem>
-                        <TabItem Header="Face">
-                            <Grid Margin="3">
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="Face shape" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="FaceGallery" Grid.Row="1" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="2" Text="Nose" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="NoseGallery" Grid.Row="3" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="4" Text="Mouth" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="MouthGallery" Grid.Row="5" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="6" Text="Mouth colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="MouthColorGallery" Grid.Row="7" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="8" Text="Beard" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="BeardGallery" Grid.Row="9" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="10" Text="Beard colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="BeardColorGallery" Grid.Row="11" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                            </Grid>
-                        </TabItem>
-                        <TabItem Header="Misc">
-                            <Grid Margin="3">
-                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="Mole" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="MoleGallery" Grid.Row="1" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="2" Text="Skin colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="FaceColorGallery" Grid.Row="3" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                                <TextBlock Grid.Row="4" Text="Favourite colour" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/><ListBox x:Name="FavoriteColorGallery" Grid.Row="5" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}" SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown" ScrollViewer.HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Stretch"><ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel></ListBox>
-                            </Grid>
-                        </TabItem>
-                    </TabControl>
                 </Grid>
-            </DockPanel>
-        </Border>
-
-        <Expander Grid.Row="2" Header="Backup, restore, import and export" Margin="0,0,0,0">
-            <DockPanel Margin="0,8,0,0">
-                <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                    <Button x:Name="BackupBtn" Content="Backup now" Click="Backup_Click"/>
-                    <Button x:Name="ExportBtn" Content="Export selected Mii…" Click="Export_Click"/>
-                    <Button x:Name="ExportDatabaseBtn" Content="Export database…" Click="ExportDatabase_Click"/>
-                    <Button x:Name="ImportBtn" Content="Import a Mii…" IsEnabled="False" Click="Import_Click"/>
-                    <CheckBox x:Name="UnknownProcessBox" Content="I accept an unavailable process check"
-                              VerticalAlignment="Center" Margin="12,0,0,0"/>
-                </WrapPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <ComboBox x:Name="BackupBox" Width="420" DisplayMemberPath="Manifest.TimestampUtc"
-                              SelectionChanged="BackupBox_SelectionChanged"/>
-                    <Button x:Name="RestoreBtn" Content="Restore verified backup…" Click="Restore_Click"/>
+            </Border>
+            <Border Grid.Column="2" Background="{DynamicResource Panel}" CornerRadius="10" Padding="12">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="›" Click="NextPart_Click" Margin="6,0,0,0"/>
+                        <Button DockPanel.Dock="Left" Content="‹" Click="PreviousPart_Click" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="PartsBox" SelectionChanged="Part_Changed"/>
+                    </DockPanel>
+                    <Grid x:Name="PartPanels">
+                        <Grid Tag="Hair" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="HairGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="HairColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Eyes" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="EyeGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="EyeColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Eyebrows" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="EyebrowGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="EyebrowColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Glasses" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="GlassesGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="GlassesColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Face and skin" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="FaceGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Skin tone" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="FaceColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Nose" Visibility="Collapsed">
+                            <ListBox x:Name="NoseGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Mouth" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="MouthGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="MouthColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Beard" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="BeardGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="BeardColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <Grid Tag="Mole and favourite colour" Visibility="Collapsed">
+                            <Grid.RowDefinitions><RowDefinition Height="3*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
+                            <ListBox x:Name="MoleGallery" Grid.Row="0" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                            <TextBlock Grid.Row="1" Text="Favourite colour" Foreground="{DynamicResource Muted}" Margin="0,8,0,6"/>
+                            <ListBox x:Name="FavoriteColorGallery" Grid.Row="2" Tag="4" ItemTemplate="{StaticResource ChoiceTemplate}"
+                                     SelectionChanged="EditorValueChanged" PreviewKeyDown="ChoiceGallery_PreviewKeyDown"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
+                                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                            </ListBox>
+                        </Grid>
+                        <ScrollViewer Tag="Body and face" Visibility="Collapsed">
+                            <StackPanel Margin="6">
+                                <CheckBox x:Name="HairFlipBox" Content="Mirror hairstyle" Click="ShapeChanged" Margin="0,0,0,16"/>
+                                <StackPanel x:Name="BodyAdjustments"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer Tag="Eyes and brows" Visibility="Collapsed">
+                            <StackPanel Margin="6">
+                                <StackPanel x:Name="EyesAdjustments"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <ScrollViewer Tag="Glasses, moustache and mole" Visibility="Collapsed">
+                            <StackPanel Margin="6">
+                                <StackPanel x:Name="DetailsAdjustments"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <Expander Grid.Row="2" Header="Database, backups and transfer" Margin="0,10,0,0">
+            <ScrollViewer MaxHeight="195" VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="8,8,8,0">
+                    <TextBlock x:Name="CapabilityText" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="IntegrityText" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="PathText" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                    <WrapPanel Margin="0,8,0,8">
+                        <Button x:Name="BackupBtn" Content="Back up now" Click="Backup_Click"/>
+                        <Button x:Name="ExportBtn" Content="Export Mii…" Click="Export_Click"/>
+                        <Button x:Name="ExportDatabaseBtn" Content="Export database…" Click="ExportDatabase_Click"/>
+                        <Button x:Name="ImportBtn" Content="Import Mii…" Click="Import_Click"/>
+                    </WrapPanel>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" x:Name="RestoreBtn" Content="Restore verified backup…" Click="Restore_Click" Margin="8,0,0,0"/>
+                        <ComboBox x:Name="BackupBox" DisplayMemberPath="Manifest.TimestampUtc" SelectionChanged="BackupBox_SelectionChanged"/>
+                    </DockPanel>
+                    <CheckBox x:Name="UnknownProcessBox" Content="I accept an unavailable process check" Margin="0,8,0,0"/>
                 </StackPanel>
-            </DockPanel>
+            </ScrollViewer>
         </Expander>
     </Grid>
 </UserControl>

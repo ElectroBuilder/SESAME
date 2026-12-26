@@ -1,25 +1,25 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-  <Color x:Key="BgColor">#E8F2F6</Color>
-  <Color x:Key="PanelColor">#F7FBFC</Color>
-  <Color x:Key="PanelAltColor">#D7E8EE</Color>
-  <Color x:Key="BorderColor">#8BB3BF</Color>
-  <Color x:Key="TextColor">#0A1C24</Color>
-  <Color x:Key="MutedColor">#3D6570</Color>
-  <Color x:Key="AccentColor">#0097A8</Color>
-  <Color x:Key="AccentHoverColor">#00B8C9</Color>
-  <Color x:Key="GoldColor">#C47B00</Color>
-  <Color x:Key="InkColor">#F4FBFC</Color>
-  <Color x:Key="SelectColor">#B8EAF0</Color>
-  <Color x:Key="HoverColor">#C5DCE3</Color>
-  <Color x:Key="HeaderColor">#C5DCE3</Color>
-  <Color x:Key="BrandBarColor">#D7E8EE</Color>
+  <Color x:Key="BgColor">#F2F5FB</Color>
+  <Color x:Key="PanelColor">#FFFFFF</Color>
+  <Color x:Key="PanelAltColor">#E8EEF7</Color>
+  <Color x:Key="BorderColor">#C5D0E0</Color>
+  <Color x:Key="TextColor">#19253B</Color>
+  <Color x:Key="MutedColor">#50647F</Color>
+  <Color x:Key="AccentColor">#007763</Color>
+  <Color x:Key="AccentHoverColor">#006250</Color>
+  <Color x:Key="GoldColor">#935218</Color>
+  <Color x:Key="InkColor">#FFFFFF</Color>
+  <Color x:Key="SelectColor">#C6F1E7</Color>
+  <Color x:Key="HoverColor">#DBE5F2</Color>
+  <Color x:Key="HeaderColor">#DBE5F2</Color>
+  <Color x:Key="BrandBarColor">#E8EEF7</Color>
   <Color x:Key="TermBgColor">#071018</Color>
   <Color x:Key="TermFgColor">#7EE8C7</Color>
-  <Color x:Key="ChromeBgColor">#F7FBFC</Color>
-  <Color x:Key="ChromeFgColor">#0A1C24</Color>
-  <Color x:Key="ChromeBorderColor">#0097A8</Color>
-  <Color x:Key="OverlayColor">#CCE8F2F6</Color>
+  <Color x:Key="ChromeBgColor">#FFFFFF</Color>
+  <Color x:Key="ChromeFgColor">#19253B</Color>
+  <Color x:Key="ChromeBorderColor">#007763</Color>
+  <Color x:Key="OverlayColor">#CCF2F5FB</Color>
   <SolidColorBrush x:Key="Bg" Color="{StaticResource BgColor}"/>
   <SolidColorBrush x:Key="Panel" Color="{StaticResource PanelColor}"/>
   <SolidColorBrush x:Key="PanelAlt" Color="{StaticResource PanelAltColor}"/>

@@ -8,8 +8,15 @@ using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+#if WINDOWS
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+#else
+using Avalonia;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using ImageSource = Avalonia.Media.IImage;
+#endif
 using Sesame.Services;
 
 namespace Sesame.Services.Mii;
@@ -152,6 +159,11 @@ public sealed class FflRenderer : IDisposable
             WindowStyle = ProcessWindowStyle.Hidden,
             WorkingDirectory = Path.GetDirectoryName(helper) ?? AppContext.BaseDirectory
         };
+        if (OperatingSystem.IsLinux())
+        {
+            // Game Mode may inject an overlay into child OpenGL processes.
+            start.Environment.Remove("LD_PRELOAD");
+        }
         start.ArgumentList.Add("--port");
         start.ArgumentList.Add(port.ToString());
         start.ArgumentList.Add("--resource-high");
@@ -159,6 +171,14 @@ public sealed class FflRenderer : IDisposable
 
         try
         {
+            // Older Deck updaters extracted regular files without their executable bits.
+            // Repair only the bundled helper so an in-app upgrade can show previews immediately.
+            if (OperatingSystem.IsLinux() && !File.GetAttributes(helper).HasFlag(FileAttributes.ReparsePoint))
+            {
+                var mode = File.GetUnixFileMode(helper);
+                if (!mode.HasFlag(UnixFileMode.UserExecute))
+                    File.SetUnixFileMode(helper, mode | UnixFileMode.UserExecute);
+            }
             _process = Process.Start(start);
             if (_process is null)
             {
@@ -214,10 +234,20 @@ public sealed class FflRenderer : IDisposable
         // The FFL helper returns the NNAS/TGA row order (bottom row first).
         // BitmapSource expects the first row to be the visual top row.
         FlipRows(pixels, width, height);
+#if WINDOWS
         var bitmap = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null,
             pixels, width * 4);
         bitmap.Freeze();
         return bitmap;
+#else
+        var handle = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try
+        {
+            return new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Unpremul, handle.AddrOfPinnedObject(),
+                new PixelSize(width, height), new Vector(96, 96), width * 4);
+        }
+        finally { handle.Free(); }
+#endif
     }
 
     private static void FlipRows(byte[] pixels, int width, int height)
@@ -315,10 +345,11 @@ public sealed class FflRenderer : IDisposable
 
     private static string? FindHelper()
     {
+        var executable = OperatingSystem.IsWindows() ? "ffl_testing_2.exe" : "ffl_testing_2";
         var candidates = new[]
         {
-            Path.Combine(AppContext.BaseDirectory, "Renderer", "ffl_testing_2.exe"),
-            Path.Combine(AppContext.BaseDirectory, "ffl_testing_2.exe")
+            Path.Combine(AppContext.BaseDirectory, "Renderer", executable),
+            Path.Combine(AppContext.BaseDirectory, executable)
         };
         return candidates.FirstOrDefault(File.Exists);
     }

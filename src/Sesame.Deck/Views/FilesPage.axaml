@@ -2,44 +2,60 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Sesame.Deck.Views.FilesPage">
   <DockPanel>
-    <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAlt}" Padding="8,6" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <Button Content="Back" Click="Back_Click"/>
-        <Button Content="Up" Click="Up_Click"/>
-        <Button Content="Refresh" Click="Refresh_Click"/>
-        <Button Content="New folder" Click="NewFolder_Click"/>
-        <Button Content="Open" Click="Open_Click"/>
-        <Button Content="Download" Click="Download_Click"/>
-        <Button Content="Delete" Click="Delete_Click"/>
-        <TextBox x:Name="PathBox" Width="380" Margin="4,0,8,0" KeyDown="Path_KeyDown"/>
-        <Button Content="Go" Click="Go_Click"/>
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="12,10">
+      <StackPanel>
+        <DockPanel>
+          <Button DockPanel.Dock="Right" Content="Go" Click="Go_Click" Classes="accent" Margin="0"/>
+          <Button DockPanel.Dock="Left" x:Name="FileBack" Content="Back" Click="Back_Click" IsEnabled="False"/>
+          <Button DockPanel.Dock="Left" Content="Up" Click="Up_Click"/>
+          <Button DockPanel.Dock="Left" Content="Home" Click="FileHome_Click"/>
+          <Button DockPanel.Dock="Left" Content="Refresh" Click="Refresh_Click"/>
+          <TextBox x:Name="PathBox" Margin="0,0,8,0" KeyDown="PathBox_KeyDown"/>
+        </DockPanel>
+        <DockPanel Margin="0,8,0,8">
+          <CheckBox DockPanel.Dock="Right" x:Name="FileHidden" Content="Hidden" VerticalAlignment="Center"/>
+          <ComboBox DockPanel.Dock="Right" x:Name="FileOrder" Width="114" Margin="0,0,10,0"/>
+          <ComboBox DockPanel.Dock="Right" x:Name="FileKind" Width="130" Margin="0,0,8,0"/>
+          <TextBlock DockPanel.Dock="Left" Text="Find" Margin="0,0,10,0" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+          <TextBox x:Name="FileSearch" KeyDown="FileSearch_KeyDown" Margin="0,0,8,0"/>
+        </DockPanel>
+        <WrapPanel>
+          <Button Content="New folder" Click="NewFolder_Click"/>
+          <Button x:Name="FileRun" Content="Run script…" Click="RunScripts_Click" IsVisible="False"/>
+          <Button x:Name="FileUpload" Content="Upload…" Click="FileUpload_Click"/>
+          <Button Content="Open" x:Name="FileOpen" Click="Open_Click"/>
+          <Button Content="Rename" x:Name="FileRename" Click="Rename_Click"/>
+          <Button Content="Download" x:Name="FileDownload" Click="Download_Click"/>
+          <Button Content="Delete…" x:Name="FileDelete" Click="Delete_Click"/>
+        </WrapPanel>
       </StackPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelAlt}" Padding="12,8">
+      <TextBlock x:Name="FileSummary" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Text="Connect to explore your files."/>
     </Border>
     <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="56"/>
+        <ColumnDefinition Width="88"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="90"/>
-        <ColumnDefinition Width="90"/>
-        <ColumnDefinition Width="180"/>
+        <ColumnDefinition Width="155"/>
       </Grid.ColumnDefinitions>
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
       <TextBlock Grid.Column="1" Text="Name" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
-      <TextBlock Grid.Column="2" Text="Type" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
-      <TextBlock Grid.Column="3" Text="Size" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
-      <TextBlock Grid.Column="4" Text="Modified" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
-      <ListBox x:Name="FileList" Grid.Row="1" Grid.ColumnSpan="5" DoubleTapped="Open_Double">
+      <TextBlock Grid.Column="0" Text="Type" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
+      <TextBlock Grid.Column="2" Text="Size" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
+      <TextBlock Grid.Column="3" Text="Modified" FontWeight="SemiBold" Margin="8,6" Foreground="{DynamicResource Muted}"/>
+      <ListBox x:Name="FileList" SelectionMode="Multiple" KeyDown="FileList_KeyDown" Grid.Row="1" Grid.ColumnSpan="4" DoubleTapped="Open_Double">
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <Grid ColumnDefinitions="56,*,90,90,180">
-              <TextBlock Text="{Binding Glyph}" FontSize="16" VerticalAlignment="Center" Margin="8,4" Foreground="{DynamicResource Accent}"/>
-              <TextBlock Grid.Column="1" Text="{Binding Label}" VerticalAlignment="Center"/>
-              <TextBlock Grid.Column="2" Text="{Binding Kind}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
-              <TextBlock Grid.Column="3" Text="{Binding SizeText}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
-              <TextBlock Grid.Column="4" Text="{Binding LastWrite}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+            <Grid ColumnDefinitions="88,*,90,155">
+              <TextBlock Text="{Binding Kind}" TextTrimming="CharacterEllipsis" FontSize="12" VerticalAlignment="Center" Margin="8,4" Foreground="{DynamicResource Accent}"/>
+              <TextBlock Grid.Column="1" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              <TextBlock Grid.Column="2" Text="{Binding SizeText}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+              <TextBlock Grid.Column="3" Text="{Binding LastWrite, StringFormat={}{0:g}}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
             </Grid>
           </DataTemplate>
         </ListBox.ItemTemplate>

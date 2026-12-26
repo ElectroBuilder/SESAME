@@ -184,6 +184,9 @@ public static class AppUpdate
                 sleep 2
                 cp -a "{unpack}"/. "{dest}"/
                 chmod +x "{exe}" 2>/dev/null || true
+                if [ -f "{dest}/Renderer/ffl_testing_2" ]; then
+                    chmod +x "{dest}/Renderer/ffl_testing_2"
+                fi
                 exec "{exe}" {args}
                 """);
             Process.Start(new ProcessStartInfo("/bin/bash", Quote(sh))

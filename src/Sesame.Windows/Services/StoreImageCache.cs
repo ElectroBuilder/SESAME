@@ -6,7 +6,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using SixLabors.ImageSharp;
+using Sesame.Services.GameOptimizer;
 
 namespace Sesame.Services;
 
@@ -90,10 +90,11 @@ public static class StoreImageCache
 
             return await Task.Run(() =>
             {
-                using var image = Image.Load(bytes);
+                using var image = CoverMask.Decode(bytes);
+                if (image is null) return null;
                 var png = Path.Combine(Dir, key + ".png");
                 var tmp = png + ".tmp";
-                image.SaveAsPng(tmp);
+                File.WriteAllBytes(tmp, CoverMask.Png(image));
                 File.Move(tmp, png, overwrite: true);
                 if (!string.Equals(path, png, StringComparison.OrdinalIgnoreCase))
                     TryDelete(path);

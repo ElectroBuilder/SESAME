@@ -13,6 +13,11 @@
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\Sesame.Windows\Services\Mii\FflRenderer.cs" Link="Services\Mii\FflRenderer.cs"/>
+    <Content Include="..\Sesame.Windows\Assets\FFLResHigh.dat" Link="Renderer\FFLResHigh.dat"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="..\..\artifacts\renderer-linux\**\*" Link="Renderer\%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <AvaloniaResource Include="Assets\**" />
     <AvaloniaResource Include="Themes\**" />
     <Content Include="Assets\sesame.png" CopyToOutputDirectory="PreserveNewest" />
@@ -25,6 +30,13 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.4" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\MiiEditor.cs" Link="MiiEditor.cs"/>
+    <Compile Include="..\Shared\RecompWindow.cs" Link="RecompWindow.cs"/>
+    <Compile Include="..\Shared\GameOperations.cs" Link="GameOperations.cs"/>
+    <Compile Include="..\Shared\LibraryTransfer.cs" Link="LibraryTransfer.cs"/>
+    <Compile Include="..\Shared\TerminalKeys.cs" Link="TerminalKeys.cs"/>
+    <Compile Include="..\Shared\PackOperations.cs" Link="PackOperations.cs"/>
+    <Compile Include="..\Shared\StoreDownloads.cs" Link="StoreDownloads.cs"/>
     <ProjectReference Include="..\Sesame.Core\Sesame.Core.csproj" />
   </ItemGroup>
 </Project>

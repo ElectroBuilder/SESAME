@@ -191,6 +191,10 @@ build_from_source() {
   command -v dotnet >/dev/null 2>&1 || return 1
   local out="$ROOT/artifacts/linux-x64"
   mkdir -p "$out"
+  if [[ ! -x "$ROOT/artifacts/renderer-linux/ffl_testing_2" ]]; then
+    log "Building the native Mii renderer…"
+    bash "$ROOT/scripts/build-renderer-linux.sh" || return 1
+  fi
   log "Building SESAME from source (this can take a few minutes)…"
   DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish "$ROOT/src/Sesame.Deck/Sesame.Deck.csproj" \
     -c Release -r linux-x64 --self-contained true -o "$out" || return 1
@@ -229,6 +233,9 @@ install_payload() {
     die "Install produced an empty app folder (SESAME binary missing after copy)."
   }
   chmod +x "$stage/SESAME" || true
+  if [[ -f "$stage/Renderer/ffl_testing_2" ]]; then
+    chmod +x "$stage/Renderer/ffl_testing_2" || die "Could not enable the Mii renderer."
+  fi
   sanitize_install "$stage"
 
   if [[ -e "$DEST" || -L "$DEST" ]]; then

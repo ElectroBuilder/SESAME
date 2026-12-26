@@ -2,10 +2,12 @@
 # SESAME Dolphin wrapper: ROM in argv, then exec so Steam Input keeps this PID.
 stripq() { local s="$1"; s="${s#\"}"; s="${s%\"}"; s="${s#\'}"; s="${s%\'}"; printf '%s' "$s"; }
 ROM=""
+MODE=""
 prev=""
 for a in "$@"; do
   a=$(stripq "$a")
   case "$a" in
+    --wii|--gc|--gc-manual) MODE="$a"; continue ;;
     -b|--batch|-e|--exec) prev=e; continue ;;
   esac
   if [ "$prev" = e ]; then ROM="$a"; prev=""; continue; fi
@@ -34,11 +36,12 @@ WII="$HOME/Emulation/tools/launchers/wii.sh"
 DOL="$HOME/Emulation/tools/launchers/dolphin.sh"
 DOL2="$HOME/Emulation/tools/launchers/dolphin-emu.sh"
 IS_WII=0
-case "$ROM" in
-  */roms/wii/*|*/wii/*)
+# Explicit platform works for mixed library folders. Older shortcuts only pass a path.
+case "$MODE:$ROM" in
+  --wii:*|:*/wii/*)
     IS_WII=1
     # Combined Joy-Cons (L+R) → SDL "Nintendo Switch Joy-Con (L/R)" for Joy2Wii.
-    export SDL_JOYSTICK_HIDAPI_COMBINED_JOY_CONS="${SDL_JOYSTICK_HIDAPI_COMBINED_JOY_CONS:-1}"
+    export SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS="${SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS:-1}"
     set -- "$WII" "$DOL" "$DOL2" "$GC"
     # Optional DSU (cemuhook). Joy2Wii uses SDL Accel R/L — skip by default for faster Game Mode starts.
     if [ "${SESAME_JOYCON_DSU:-0}" = "1" ] && [ -f "$HERE/sesame-joycon-dsu.sh" ]; then
@@ -47,15 +50,17 @@ case "$ROM" in
     fi
     ;;
   *)
-    export SDL_JOYSTICK_HIDAPI_COMBINED_JOY_CONS="${SDL_JOYSTICK_HIDAPI_COMBINED_JOY_CONS:-1}"
+    export SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS="${SDL_JOYSTICK_HIDAPI_COMBINE_JOY_CONS:-1}"
     set -- "$GC" "$DOL" "$DOL2" "$WII"
     ;;
 esac
 
 # Apply SESAME - Joy2Wii (or no-nunchuk) into WiimoteNew.ini — never invent IMU maps.
 # SESAME_WII_NUNCHUK=0 → Extension=None for games that require removing the Nunchuk.
-if [ -f "$HERE/sesame-dolphin-cfg.py" ]; then
+if [ "$IS_WII" = 1 ] && [ -f "$HERE/sesame-dolphin-cfg.py" ]; then
   python3 "$HERE/sesame-dolphin-cfg.py" >/dev/null 2>&1 || true
+elif [ "$MODE" = --gc ] && [ -f "$HERE/sesame-pads.py" ]; then
+  python3 "$HERE/sesame-pads.py" >/dev/null 2>&1 || true
 fi
 
 WATCH_PID=""

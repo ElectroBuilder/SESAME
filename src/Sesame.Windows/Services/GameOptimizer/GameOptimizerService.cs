@@ -7,10 +7,8 @@ namespace Sesame.Services.GameOptimizer;
 
 public static class GameOptimizerService
 {
-    private static readonly Regex TitleId = new(@"0[1-9A-Fa-f][0-9A-Fa-f]{14}", RegexOptions.Compiled);
-
     public static List<OptimizerGame> Scan(DeckClient client, AppCatalog catalog,
-        IProgress<OptimizeProgress>? progress = null)
+        IProgress<OptimizeProgress>? progress = null, IReadOnlyList<RomFileHit>? snapshot = null)
     {
         progress?.Report(new OptimizeProgress
         {
@@ -26,7 +24,7 @@ public static class GameOptimizerService
             Detail = "Looking for ROM files…",
             Indeterminate = true
         });
-        var files = ListRoms(client, catalog);
+        var files = snapshot ?? RomScan.ListFiles(client, catalog);
         progress?.Report(new OptimizeProgress
         {
             Title = "Scanning ROMs",
@@ -35,50 +33,67 @@ public static class GameOptimizerService
         });
         var games = new List<OptimizerGame>();
 
-        foreach (var group in files.GroupBy(GroupKey, StringComparer.OrdinalIgnoreCase))
+        var primaryFiles = RomScan.PickPrimary(files).ToList();
+        if (primaryFiles.Count > 0)
+            Report(progress, "Native recomps", "Checking cartridge and disc IDs on the Deck…", 0, indeterminate: true);
+        var native = NativeRecomp.Probe(client, primaryFiles);
+        foreach (var chosen in primaryFiles)
         {
-            var chosen = group.OrderBy(f => RomNameCleaner.Rank(Path.GetExtension(f.FileName))).First();
-            var profile = SystemCatalog.Resolve(chosen.SystemFolder, chosen.FileName);
-            if (profile.Extensions.Count > 0 &&
-                !profile.Extensions.Contains(Path.GetExtension(chosen.FileName), StringComparer.OrdinalIgnoreCase))
-                continue;
-
-            var display = DisplayName(chosen, catalog, profile, out var romHack, out var translation);
+            var id = native.GetValueOrDefault(chosen.FullPath, "");
+            var system = chosen.SystemFolder == RomScan.Review && NativeRecomp.Catalog.TryGetValue(id, out var port)
+                ? port.System : chosen.SystemFolder;
+            var profile = SystemCatalog.FromFolder(system);
+            var display = GameLibrary.LibraryTitle(chosen, catalog);
             var game = new OptimizerGame
             {
+                OriginalTitle = display,
                 DisplayName = display,
                 FileName = chosen.FileName,
                 RomPath = chosen.FullPath,
-                FolderName = chosen.SystemFolder,
-                SystemId = profile.Id,
-                SystemName = profile.Name,
-                Category = profile.Category,
-                Fps = profile.Fps,
-                SearchQuery = display + " " + profile.Name,
-                IsRomHack = romHack,
-                IsTranslation = translation
+                RecompId = id,
+                LocalCoverPath = chosen.CoverPath,
+                FolderName = system,
+                SystemId = system,
+                SystemName = profile?.Name ?? "Needs review",
+                Category = profile?.Category ?? "",
+                Fps = profile?.Fps ?? 0,
+                SearchQuery = LibraryManager.SearchTitle(display),
+                IsRomHack = display.EndsWith("(ROM hack)", StringComparison.OrdinalIgnoreCase),
+                IsTranslation = StoreGame.LooksLikeTranslation(display)
             };
-            BindEmulator(game, profile, layout);
             OptimizerPicks.Apply(game);
-            if (!game.LaunchLocked)
-                BindEmulator(game, profile, layout);
+            if (profile == null)
+            {
+                game.Status = "Choose system";
+                game.Note = "Choose the platform once. The file stays in its current folder.";
+                game.Selected = false;
+                games.Add(game);
+                continue;
+            }
+            BindEmulator(game, profile, layout);
             var existing = SteamShortcuts.FindOwnedByRom(steam, chosen.FullPath)
                            ?? SteamShortcuts.FindByRom(steam, chosen.FullPath);
             if (existing is not null)
             {
                 game.InSteam = SteamShortcuts.IsOwned(existing);
                 game.SteamAppId = game.InSteam ? existing.AppId : 0;
+                if (game.InSteam && game.HasRecomp)
+                {
+                    game.PreferNative ??= NativeRecomp.IsNative(existing);
+                    game.NativeUpgrade = NativeRecomp.NeedsUpgrade(existing, game);
+                }
                 game.Status = !SteamShortcuts.IsOwned(existing)
-                    ? "In Steam (extern)"
+                    ? "External shortcut"
                     : LaunchComposer.IsLegacyScript(existing.Exe, existing.LaunchOptions)
-                        ? "In Steam (oud script)"
+                        ? "Legacy shortcut"
                         : "In Steam";
             }
             else
-                game.Status = string.IsNullOrEmpty(game.Target) ? "No emulator" : "New";
-            if (string.IsNullOrEmpty(game.Target))
+                game.Status = game.Ready ? "New" : "No emulator";
+            if (!game.UseRecomp && string.IsNullOrEmpty(game.Target))
                 game.Note = "No launcher found for " + profile.Name;
-            SteamGridArt.Attach(client, game);
+            if (!game.Ready || (existing != null && NativeRecomp.IsNative(existing) && !game.HasRecomp))
+                game.Selected = false;
             games.Add(game);
         }
 
@@ -98,20 +113,23 @@ public static class GameOptimizerService
             }));
         foreach (var extra in ExtraShortcuts.Scan(client, steam, ExtraScanMode.All, extraProgress))
         {
+            OptimizerPicks.Apply(extra);
             var existing = ResolveExistingShortcut(steam, extra);
             if (existing is not null)
             {
                 extra.InSteam = SteamShortcuts.IsOwned(existing);
                 extra.SteamAppId = extra.InSteam ? existing.AppId : extra.SteamAppId;
-                extra.Status = extra.InSteam ? "In Steam" : "In Steam (extern)";
+                extra.Status = extra.InSteam ? "In Steam" : "External shortcut";
             }
             else if (string.IsNullOrEmpty(extra.Status) || extra.Status == "New")
                 extra.Status = extra.IsManual ? "Manual" :
                     extra.LaunchChoices.Count > 1 ? "Multiple launches — pick one" : "New";
-            SteamGridArt.Attach(client, extra);
+            if (!extra.Ready) extra.Selected = false;
             games.Add(extra);
         }
 
+        LibraryManager.MarkDuplicates(games);
+        SteamGridArt.AttachAll(client, games);
         return games
             .OrderBy(g => g.SystemName)
             .ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase)
@@ -128,6 +146,7 @@ public static class GameOptimizerService
             .ToList();
         foreach (var extra in apps)
         {
+            OptimizerPicks.Apply(extra);
             var existing = ResolveExistingShortcut(steam, extra);
             if (existing is not null)
             {
@@ -138,9 +157,10 @@ public static class GameOptimizerService
             else if (string.IsNullOrEmpty(extra.Status) || extra.Status == "New")
                 extra.Status = extra.IsManual ? "Manual" :
                     extra.LaunchChoices.Count > 1 ? "Multiple launches — pick one" : "New";
-            SteamGridArt.Attach(client, extra);
+            if (!extra.Ready) extra.Selected = false;
         }
 
+        SteamGridArt.AttachAll(client, apps);
         return apps;
     }
 
@@ -162,15 +182,86 @@ public static class GameOptimizerService
         IReadOnlyList<OptimizerGame> games, IProgress<OptimizeProgress>? progress, CancellationToken ct)
     {
         var report = new OptimizeReport();
-        var selected = games.Where(g => g.Selected && !g.OptimizeLocked).ToList();
+        var selected = games.Where(g => g.Selected && g.Ready).ToList();
         if (selected.Count == 0)
         {
             report.Summary = "No games selected.";
             return report;
         }
 
+        var configs = SteamShortcuts.FindUserConfigs(client).Take(1).ToList();
+        if (configs.Count == 0)
+            throw new InvalidOperationException("No Steam user folder found on the Deck.");
+        var primary = configs[0];
+        var gridDir = DeckClient.Combine(primary, "grid");
+        var profileKey = client.ActiveProfile;
+        report.Skipped = games.Count - selected.Count;
+        // Validate the source again even when the library came from cache. Never silently
+        // replace an existing shortcut with an emulator when native setup failed.
+        foreach (var game in selected.Where(g => g.UseRecomp).ToArray())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (profileKey != client.ActiveProfile || !client.IsConnected)
+                throw new InvalidOperationException("Session changed. Sync cancelled.");
+            Report(progress, "Installing native recomp", game.DisplayName + " · checking Linux build and ROM…",
+                0, indeterminate: true);
+            try
+            {
+                NativeRecomp.Install(client, game);
+                game.Note = "Native build installed. Change graphics and controls in the game's settings.";
+            }
+            catch (Exception ex)
+            {
+                game.Status = "Failed";
+                game.Note = "Native setup failed. " + ex.Message;
+                report.Failed++;
+                report.Errors.Add(game.DisplayName + ": " + game.Note);
+                selected.Remove(game);
+            }
+        }
+        if (selected.Count == 0)
+        {
+            report.Summary = $"Native setup failed for {report.Failed} title(s). Steam was not changed.";
+            return report;
+        }
+        // Downloads are optional and can take minutes on large libraries. Do them
+        // while Steam is still available, and never retry over HTTP during the write.
+        if (LibraryPaths.Current.AutoCovers)
+        {
+            var completed = 0;
+            var options = new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = ct };
+            await Parallel.ForEachAsync(selected, options, async (game, token) =>
+            {
+                try
+                {
+                    if (!OptimizerSettings.OverwriteArtwork && game.InSteam && game.GridBytes != null &&
+                        game.ArtworkSource == "Steam") return;
+                    await ArtworkClient.LoadCoverAsync(game, token);
+                    if (game.GridBytes == null) return;
+                    var art = ArtworkClient.FromSelection(game);
+                    await ArtworkClient.EnsureExtraAssetsAsync(art, art.GameId, token);
+                    await ArtworkClient.FillBytesAsync(art, token);
+                    game.WideBytes = art.Wide;
+                    game.HeroBytes = art.Hero;
+                    game.LogoBytes = art.Logo;
+                    game.IconBytes = art.Icon;
+                }
+                catch (Exception) when (!token.IsCancellationRequested)
+                {
+                    game.Note = "Artwork lookup failed. Existing artwork kept.";
+                }
+                finally
+                {
+                    var n = Interlocked.Increment(ref completed);
+                    Report(progress, "Preparing artwork", game.DisplayName, 4.0 * n / selected.Count, n, selected.Count);
+                }
+            });
+        }
+        ct.ThrowIfCancellationRequested();
+        if (profileKey != client.ActiveProfile || !client.IsConnected)
+            throw new InvalidOperationException("Session changed. Sync cancelled.");
         Report(progress, "Prepare Steam",
-            "Steam must pause briefly so shortcut files can be written…", 2, indeterminate: true);
+            "Steam must pause briefly so shortcut files can be written…", 5, indeterminate: true);
 
         var restoreGameMode = SteamSession.PrepareForWrite(client, SteamProgress(progress, 5));
 
@@ -182,7 +273,7 @@ public static class GameOptimizerService
         var wrapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var game in selected)
         {
-            if (!game.IsRom) continue;
+            if (!game.IsRom || game.UseRecomp) continue;
             var profile = SystemCatalog.FromFolder(game.FolderName)
                           ?? SystemCatalog.All.FirstOrDefault(p => p.Id == game.SystemId)
                           ?? SystemCatalog.Unknown(game.FolderName);
@@ -192,31 +283,26 @@ public static class GameOptimizerService
             if (LaunchComposer.NeedsWrapper(cfg) && wrapped.Add(game.SystemId))
             {
                 Report(progress, "Write wrappers",
-                    "Wrapper voor " + profile.Name + " installeren…", 12);
+                    "Installing wrapper for " + profile.Name + "…", 12);
                 EmulatorProbe.InstallWrapper(client, game.SystemId, game.CorePath);
             }
         }
-        if (selected.Any(DolphinInput.IsBound))
+        if (selected.Any(g => !g.UseRecomp && DolphinInput.IsBound(g)))
         {
             Report(progress, "Dolphin controls",
-                "Controllerkoppeling voor GameCube/Wii instellen…", 13);
-            DolphinInput.Ensure(client);
+                "Configuring GameCube and Wii controls…", 13);
+            DolphinInput.Ensure(client, selected.Any(g => !g.UseRecomp && g.SystemId == "wii" && DolphinInput.IsBound(g)),
+                selected.Any(g => !g.UseRecomp && g.SystemId == "gc" && g.ManageGamepads && g.AutoGamepads));
         }
-        selected = selected.Where(g => !string.IsNullOrEmpty(g.Target)).ToList();
+        selected = selected.Where(g => g.Ready).ToList();
         if (selected.Count == 0)
         {
             report.Summary = "No games with an emulator selected.";
             return report;
         }
 
-        var configs = SteamShortcuts.FindUserConfigs(client);
-        if (configs.Count == 0)
-            throw new InvalidOperationException("No Steam user folder found on the Deck.");
-
-        var primary = configs[0];
-        var shortcuts = SteamShortcuts.LoadAll(client, configs);
+        var shortcuts = SteamShortcuts.Load(client, primary);
         var written = new List<SteamShortcut>();
-        var gridDir = DeckClient.Combine(primary, "grid");
         client.EnsureDirectory(gridDir);
 
         var n = selected.Count;
@@ -229,98 +315,59 @@ public static class GameOptimizerService
             try
             {
                 RepairPcGameLaunch(game);
-                EnsureExecutable(client, LaunchComposer.ExePath(game.Target));
-                var shortcut = SteamShortcuts.Build(game);
+                if (!game.UseRecomp) EnsureExecutable(client, LaunchComposer.ExePath(game.Target));
+                var shortcut = SteamShortcuts.Build(game, client.Home);
                 SteamShortcuts.Upsert(shortcuts, shortcut, overwrite: OptimizerSettings.OverwriteShortcuts);
                 // Upsert may keep a prior AppId so Proton/artwork stay linked.
                 game.SteamAppId = shortcut.AppId;
                 written.Add(shortcut);
-                game.Note = string.IsNullOrWhiteSpace(game.Note) ? game.Target : game.Note;
+                game.Note = string.IsNullOrWhiteSpace(game.Note) ? shortcut.Exe : game.Note;
 
                 var profile = SystemCatalog.FromFolder(game.FolderName)
                     ?? SystemCatalog.All.FirstOrDefault(p => p.Id == game.SystemId)
                     ?? SystemCatalog.Unknown(game.FolderName);
-                var query = ArtworkClient.ArtworkSearchQuery(game);
-                ArtworkSet? art = null;
-                var keptExisting = !OptimizerSettings.OverwriteArtwork &&
-                                   ArtworkAlreadyOnDeck(client, gridDir, game.SteamAppId);
-                if (keptExisting)
+                if (!OptimizerSettings.OverwriteArtwork && ArtworkAlreadyOnDeck(client, gridDir, game.SteamAppId))
                 {
-                    Report(progress, "Keep artwork", game.DisplayName,
-                        12 + 75.0 * (i + 0.75) / n, i + 1, n);
                     report.ArtworkKept++;
                     game.HasArtwork = true;
-                    if (string.IsNullOrEmpty(game.ArtworkSource) || game.ArtworkSource == "—")
-                        game.ArtworkSource = "Steam (kept)";
+                    game.ArtworkSource = "Steam";
+                }
+                else if (game.GridBytes is { Length: > 0 })
+                {
+                    Report(progress, "Apply artwork", game.DisplayName,
+                        12 + 75.0 * (i + 0.75) / n, i + 1, n);
+                    var art = ArtworkClient.FromSelection(game);
+                    var artWrite = WriteArtwork(client, gridDir, game, profile, art);
+                    report.ArtworkWritten += artWrite.Written;
+                    report.ArtworkKept += artWrite.Skipped;
+                    game.HasArtwork = true;
+                    game.CoverUrl = art.GridUrl;
                 }
                 else
                 {
-                Report(progress, "Fetch cover", game.DisplayName,
-                    12 + 75.0 * (i + 0.4) / n, i + 1, n);
-                if (!string.IsNullOrEmpty(game.SelectedGridUrl) || game.GridBytes is { Length: > 0 })
-                {
-                    art = new ArtworkSet
-                    {
-                        Source = "SteamGridDB",
-                        GameId = game.SteamGridDbId,
-                        GridUrl = game.SelectedGridUrl,
-                        WideUrl = game.SelectedWideUrl ?? game.SelectedGridUrl,
-                        HeroUrl = game.SelectedHeroUrl,
-                        LogoUrl = game.SelectedLogoUrl,
-                        IconUrl = game.SelectedIconUrl,
-                        Grid = game.GridBytes,
-                        Wide = game.WideBytes,
-                        Hero = game.HeroBytes,
-                        Logo = game.LogoBytes,
-                        Icon = game.IconBytes
-                    };
-                    await ArtworkClient.EnsureExtraAssetsAsync(art, game.SteamGridDbId, ct);
-                    await ArtworkClient.FillBytesAsync(art, ct);
-                }
-                else
-                {
-                    art = await ArtworkClient.FindAsync(query, profile, ct);
-                    if (art is not null)
-                    {
-                        await ArtworkClient.EnsureExtraAssetsAsync(art, art.GameId, ct);
-                        await ArtworkClient.FillBytesAsync(art, ct);
-                        game.SelectedGridUrl ??= art.GridUrl;
-                        game.SelectedWideUrl ??= art.WideUrl;
-                        game.SelectedHeroUrl ??= art.HeroUrl;
-                        game.SelectedLogoUrl ??= art.LogoUrl;
-                        game.SelectedIconUrl ??= art.IconUrl;
-                    }
-                }
-                Report(progress, "Apply artwork", game.DisplayName,
-                    12 + 75.0 * (i + 0.75) / n, i + 1, n);
-                if (art?.GameId is int gid) game.SteamGridDbId = gid;
-                var artWrite = WriteArtwork(client, gridDir, game, profile, art);
-                report.ArtworkWritten += artWrite.Written;
-                report.ArtworkKept += artWrite.Skipped;
-                var masked = OptimizerSettings.UseMaskFor(profile.Id);
-                game.HasArtwork = art?.Grid is { Length: > 0 } || art?.Wide is { Length: > 0 } || masked;
-                var src = art?.Source ?? "";
-                game.ArtworkSource = string.IsNullOrEmpty(src)
-                    ? (masked ? "Categoriemask" : "ontbreekt")
-                    : masked ? src + " + mask" : src;
-                if (!string.IsNullOrEmpty(ArtworkClient.LastError) && art is null)
-                    game.Note = ArtworkClient.LastError;
-                game.CoverUrl = art?.GridUrl;
+                    game.HasArtwork = false;
+                    game.Note = "Shortcut only. Use Find covers to retry.";
                 }
 
-                shortcut.Icon = DeckClient.Combine(gridDir, game.SteamAppId + "_icon.png");
+                if (game.HasArtwork)
+                {
+                    var icon = DeckClient.Combine(gridDir, game.SteamAppId + "_icon.png");
+                    if (client.FileLength(icon) > 0) shortcuts.First(s => s.AppId == game.SteamAppId).Icon = icon;
+                }
 
-                SteamPerf.Apply(client, game.SteamAppId, game.Fps, game.Fps >= 60 ? 60 : game.Fps);
-                if (game.IsRom)
-                    SteamPerf.WriteRetroArchCfg(client, game);
+                if (!game.UseRecomp)
+                {
+                    SteamPerf.Apply(client, game.SteamAppId, game.Fps, game.Fps >= 60 ? 60 : game.Fps);
+                    if (game.IsRom) SteamPerf.WriteRetroArchCfg(client, game);
+                }
                 game.InSteam = true;
-                game.Status = "Geoptimaliseerd";
-                OptimizerPicks.Remember(game);
+                game.NativeUpgrade = false;
+                game.Status = "In Steam";
                 report.Applied++;
             }
             catch (Exception ex)
             {
-                game.Status = "Mislukt";
+                game.Status = "Failed";
                 game.Note = ex.Message;
                 report.Failed++;
                 report.Errors.Add(game.DisplayName + ": " + ex.Message);
@@ -331,34 +378,34 @@ public static class GameOptimizerService
         Report(progress, "Save shortcuts", "Writing Steam shortcuts to the Deck…", 90);
         foreach (var config in configs)
             SteamShortcuts.Save(client, config, shortcuts);
-        try { SteamSelfShortcut.Ensure(client); }
+        OptimizerPicks.RememberAll(selected);
+        try { SteamSelfShortcut.Ensure(client, primary); }
         catch { /* Game Mode SESAME tile is extra */ }
-        shortcuts = SteamShortcuts.LoadAll(client, configs);
+        shortcuts = SteamShortcuts.Load(client, primary);
 
         var leftover = shortcuts.Count(s => SteamShortcuts.IsOwned(s) &&
                                             LaunchComposer.IsLegacyScript(s.Exe, s.LaunchOptions) &&
                                             written.Any(w => SteamShortcuts.MentionsRom(s, w.RomPath) ||
                                                              string.Equals(s.AppName, w.AppName, StringComparison.OrdinalIgnoreCase)));
         if (leftover > 0)
-            report.Errors.Add(leftover + " oude script-shortcuts konden niet worden vervangen.");
+            report.Errors.Add(leftover + " legacy shortcuts could not be replaced.");
 
-        // Wii Joy-Cons need Steam Input Off so Steam does not steal pads from cemuhook DSU.
-        // GC uses the same Off setting for consistency (native HID / no virtual gamepad).
-        var dolphinIds = written
-            .Where(s => DolphinInput.IsBound(s.Exe) || DolphinInput.IsBound(s.LaunchOptions))
-            .Select(s => s.AppId)
-            .ToList();
-        if (dolphinIds.Count > 0)
+        var writtenIds = written.Select(s => s.AppId).ToHashSet();
+        var controls = selected.Where(g => writtenIds.Contains(g.SteamAppId)).ToList();
+        var wii = controls.Where(g => !g.UseRecomp && g.SystemId == "wii" && DolphinInput.IsBound(g)).ToList();
+        var automatic = controls.Where(g => g.ManageGamepads && g.AutoGamepads).ToList();
+        if (wii.Count + automatic.Count > 0)
         {
-            Report(progress, "Steam Input", "Disable Steam Input for Dolphin (Joy-Con DSU)…", 92);
-            SteamInputConfig.ForceOff(client, configs, dolphinIds);
+            Report(progress, "Steam Input", "Setting gamepad support per shortcut…", 92);
+            var error = SteamInputConfig.Apply(client, primary, automatic, wii);
+            if (error != null) report.Errors.Add("Steam Input: " + error);
         }
 
         Report(progress, "Update collections", "Set Steam tabs…", 94);
-        var inSteam = games.Where(g => g.SteamAppId != 0).ToList();
+        var inSteam = games.Where(g => g.InSteam && g.SteamAppId != 0).ToList();
         var collectionError = SteamCollections.Apply(client, configs, inSteam, shortcuts);
         if (!string.IsNullOrEmpty(collectionError))
-            report.Errors.Add("Collecties: " + collectionError);
+            report.Errors.Add("Collections: " + collectionError);
 
         string? protonTool = null;
         var protonGames = written
@@ -383,35 +430,20 @@ public static class GameOptimizerService
                 report.Errors.Add("UMU/Proton could not be set — enable it once in Steam for a Hydra game, then re-Optimize.");
         }
 
-        if (configs.Count > 1)
-        {
-            foreach (var extra in configs.Skip(1))
-            {
-                var extraGrid = DeckClient.Combine(extra, "grid");
-                client.EnsureDirectory(extraGrid);
-                try
-                {
-                    client.Execute(
-                        "cp -f " + DeckClient.ShQuote(gridDir) + "/* " + DeckClient.ShQuote(extraGrid) + " 2>/dev/null || true",
-                        20);
-                }
-                catch { /* extra account is optioneel */ }
-            }
-        }
-
-        report.Skipped = games.Count - selected.Count;
-        report.Summary = $"{report.Applied} optimized" +
+        report.Summary = $"{report.Applied} synced" +
+                         (selected.Any(g => !g.HasArtwork) ? $", {selected.Count(g => !g.HasArtwork)} without covers" : "") +
                          (report.Failed > 0 ? $", {report.Failed} failed" : "") +
-                         (report.ArtworkKept > 0 ? $", {report.ArtworkKept} covers ongewijzigd overgeslagen" : "") +
-                         (stripped > 0 ? $", {stripped} oude scripts vervangen" : "") +
+                         (written.Any(NativeRecomp.IsNative) ? $", {written.Count(NativeRecomp.IsNative)} native" : "") +
+                         (report.ArtworkKept > 0 ? $", {report.ArtworkKept} artwork files kept" : "") +
+                         (stripped > 0 ? $", {stripped} legacy scripts replaced" : "") +
                          (string.IsNullOrEmpty(collectionError) ? "" : ", collections partly failed") +
-                         (dolphinIds.Count > 0
+                         (wii.Count > 0
                              ? ". Wii Joy-Con: L+R to pair · Left off + SL+SR for solo Wiimote. See the Optimize hint."
                              : "") +
                          (string.IsNullOrEmpty(protonTool) ? "" : $". Proton: {protonTool}") +
                          (restoreGameMode
-                             ? " Game Mode wordt weer gestart."
-                             : " Open daarna Game Mode opnieuw.");
+                             ? " Returning to Game Mode."
+                             : " Reopen Game Mode when ready.");
 
         return report;
         }
@@ -456,7 +488,7 @@ public static class GameOptimizerService
         if (appId == 0) return false;
         var id = appId.ToString();
         var hasPortrait = false;
-        foreach (var name in new[] { id + "p.png", id + "_p.png" })
+        foreach (var name in new[] { id + "p.png", id + "_p.png", id + "p.jpg", id + "p.jpeg" })
         {
             try
             {
@@ -595,76 +627,8 @@ public static class GameOptimizerService
 
     private static List<SteamShortcut> LoadSteamIndex(DeckClient client)
     {
-        var configs = SteamShortcuts.FindUserConfigs(client);
+        var configs = SteamShortcuts.FindUserConfigs(client).Take(1).ToList();
         return configs.Count == 0 ? [] : SteamShortcuts.Load(client, configs[0]);
-    }
-
-    private readonly record struct RomHit(string SystemFolder, string FileName, string FullPath);
-
-    private static List<RomHit> ListRoms(DeckClient client, AppCatalog catalog)
-    {
-        return RomScan.ListFiles(client, catalog)
-            .Select(f => new RomHit(f.SystemFolder, f.FileName, f.FullPath))
-            .ToList();
-    }
-
-    private static string DisplayName(RomHit rom, AppCatalog catalog, SystemProfile profile,
-        out bool romHack, out bool translation)
-    {
-        romHack = false;
-        translation = false;
-        if (RomHackLog.TryGet(rom.FullPath, out var logged, out var kind))
-        {
-            if (string.Equals(kind, "translation", StringComparison.OrdinalIgnoreCase))
-            {
-                translation = true;
-                return StoreGame.LooksLikeTranslation(logged) ? logged : logged + " (NL)";
-            }
-            romHack = true;
-            return logged;
-        }
-
-        var raw = rom.FileName;
-        var titleId = GameLibrary.ExtractTitleId(raw);
-        if (titleId is not null && catalog.TitleIds.TryGetValue(titleId, out var mapped))
-            return mapped;
-
-        var cleaned = RomNameCleaner.Clean(raw);
-        var fromThisApp = StoreGame.LooksLikeTranslation(raw);
-        if (fromThisApp && !StoreGame.LooksLikeTranslation(cleaned))
-            cleaned += " (NL)";
-        var identity = catalog.ResolveStoreGame(cleaned, profile.Id, titleId, fromThisApp);
-        translation = fromThisApp;
-        return string.IsNullOrWhiteSpace(identity.Name) ? cleaned : identity.Name;
-    }
-
-    private static string GroupKey(RomHit f)
-    {
-        if (KeepSeparate(f))
-            return "solo|" + f.FullPath.Replace('\\', '/');
-        return SystemId(f.SystemFolder) + "|" + StemKey(f.FileName);
-    }
-
-    private static bool KeepSeparate(RomHit f) =>
-        StoreGame.LooksLikeTranslation(f.FileName) ||
-        RomHackLog.TryGet(f.FullPath, out _) ||
-        LooksLikeHackName(f.FileName);
-
-    private static bool LooksLikeHackName(string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(fileName)) return false;
-        if (PackStore.LooksLikeRomHack(fileName, fileName: fileName)) return true;
-        return Regex.IsMatch(fileName, @"[\(\[]\s*(h(ack)?s?|t[\+\-])", RegexOptions.IgnoreCase);
-    }
-
-    private static string SystemId(string folder) =>
-        SystemCatalog.FromFolder(folder)?.Id ?? folder.Trim().ToLowerInvariant();
-
-    private static string StemKey(string fileName)
-    {
-        var stem = Path.GetFileNameWithoutExtension(fileName);
-        stem = TitleId.Replace(stem, "");
-        return StoreGame.FoldTitle(RomNameCleaner.Clean(stem));
     }
 
     private static void Report(IProgress<OptimizeProgress>? progress, string title, string detail,

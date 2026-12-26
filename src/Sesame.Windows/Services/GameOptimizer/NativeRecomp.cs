@@ -1,0 +1,149 @@
+using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Sesame.Models;
+
+namespace Sesame.Services.GameOptimizer;
+
+/// <summary>Only embedded, version-pinned recipes can select a Linux executable.</summary>
+public static class NativeRecomp
+{
+    internal sealed record Recipe(string Title, string Region, string Repo, string Tag, string Sha256,
+        string System = "n64", int Players = 0, string Controls = "");
+
+    internal static string Resource(string name)
+    {
+        using var stream = typeof(NativeRecomp).Assembly.GetManifestResourceStream("Sesame." + name)
+            ?? throw new InvalidOperationException($"Missing {name} resource.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd().Replace("\r\n", "\n");
+    }
+
+    public static string ControllerMappings => Resource("linux-gamecontrollers.txt");
+
+    internal static string PadScript()
+    {
+        // Keep the entire SSH command below the Linux per-argument size limit.
+        using var buffer = new MemoryStream();
+        using (var zip = new GZipStream(buffer, CompressionLevel.SmallestSize, leaveOpen: true))
+            zip.Write(Encoding.UTF8.GetBytes(ControllerMappings));
+        return Resource("sesame-pads.py").Replace("MAPPINGS = ''",
+            $"MAPPINGS = '{Convert.ToBase64String(buffer.ToArray())}'");
+    }
+
+    private static readonly Dictionary<string, JsonElement> Profiles = new[] { "recomps.json", "native-ports.json" }
+        .SelectMany(file => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(Resource(file))!)
+        .ToDictionary();
+    internal static readonly IReadOnlyDictionary<string, Recipe> Catalog =
+        JsonSerializer.Deserialize<Dictionary<string, Recipe>>(JsonSerializer.Serialize(Profiles), new JsonSerializerOptions
+            { PropertyNameCaseInsensitive = true })!;
+
+    internal static Recipe? Match(OptimizerGame game) =>
+        game.IsRom && Catalog.TryGetValue(game.RecompId, out var port) && game.SystemId == port.System ? port : null;
+
+    internal static bool NeedsUpgrade(SteamShortcut shortcut, OptimizerGame game) =>
+        IsNative(shortcut) && Match(game) is { } recipe &&
+        !shortcut.Exe.Contains("/" + recipe.Sha256[..16] + "/sesame-recomp", StringComparison.Ordinal);
+
+    public static string Description(OptimizerGame game)
+    {
+        if (!game.IsRom) return "";
+        if (Match(game) is { } recipe)
+            return $"{recipe.Title} ({recipe.Region}) · {recipe.Repo} {recipe.Tag}\nLinux x64 · " +
+                   (recipe.System == "n64" ? "Vulkan · Auto resolution · " : "Keep original dump · ") +
+                   (recipe.Players == 0 ? "" : recipe.Players == 1 ? "1 local player. " : $"Up to {recipe.Players} local players. ") +
+                   recipe.Controls + (game.NativeUpgrade ? "\nSync to switch to this packaged version." : "") +
+                   (RecompDirectory.Update(recipe.Repo) is { } newer ? $"\nUpstream {newer} found. Awaiting a verified profile." : "");
+        if (game.RecompId.StartsWith('!') && Catalog.TryGetValue(game.RecompId[1..], out var other))
+            return $"Native version needs an unmodified {other.Region} dump of {other.Title}. This file does not match.";
+        return game.RecompId == "?" ? "Native check unavailable. Rescan with Python 3 on the Deck."
+            : RecompDirectory.Candidate(game) is { } project
+                ? $"Possible project · {project.Project} ({project.Stage}). No verified install for this file. See Recomps."
+                : game.SystemId == "n64" ? "No native match. Use an unmodified .z64, .v64, .n64 or single-ROM ZIP for a supported game." : "";
+    }
+
+    public static string CheckGamepads(DeckClient client, OptimizerGame game)
+    {
+        var recipe = game.UseRecomp ? Match(game) : null;
+        var args = new[] { PadScript(), "--probe", recipe == null ? "gc" : game.RecompId,
+            (recipe?.Players ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        var output = client.Execute("python3 -c " + string.Join(" ", args.Select(DeckClient.ShQuote)), 15);
+        var line = output.Split('\n').LastOrDefault(s => s.StartsWith("SESAME:", StringComparison.Ordinal));
+        return line == null ? "Cannot check the Deck's controllers." : JsonSerializer.Deserialize<string>(line[7..]) ?? "";
+    }
+
+    public static string SyncNotice(IReadOnlyCollection<OptimizerGame> selected)
+    {
+        var count = selected.Count(g => g.UseRecomp);
+        var pads = selected.Count(g => g.ManageGamepads && g.AutoGamepads);
+        return (count > 0
+            ? $"\n\nNative builds selected: {count}. SESAME downloads these from the projects on GitHub. " +
+              "ROMs stay local. Native saves are separate from emulator saves."
+            : "") + (pads > 0 ? $"\nShortcuts with automatic Steam Input: {pads}." : "");
+    }
+
+    internal static bool IsNative(SteamShortcut shortcut) =>
+        shortcut.Exe.EndsWith("/sesame-recomp\"", StringComparison.Ordinal) ||
+        shortcut.Exe.EndsWith("/sesame-recomp", StringComparison.Ordinal);
+
+    // Keep a stable library identity across release updates, re-sync and a switch back
+    // to the emulator. Never put a user-controlled ROM path on the native shell command line.
+    internal static string Marker(string path) => "--rom-id=" +
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.Replace('\\', '/'))));
+
+    internal static (string Exe, string StartDir, string LaunchOptions) Launch(OptimizerGame game, string home)
+    {
+        var recipe = Match(game) ?? throw new InvalidOperationException("No matching native release.");
+        var folder = DeckClient.Combine(home, $".local/share/sesame/recomp/{game.RecompId}/{recipe.Sha256[..16]}");
+        return LaunchComposer.ForSteam(SteamCrc.Quote(folder + "/sesame-recomp"), folder,
+            Marker(game.RomPath) + (game.AutoGamepads ? "" : " --manual"));
+    }
+
+    internal static Dictionary<string, string> Probe(DeckClient client, IEnumerable<RomFileHit> files)
+    {
+        var results = new Dictionary<string, string>(StringComparer.Ordinal);
+        var all = files.ToList();
+        foreach (var system in Catalog.Values.Select(p => p.System).Distinct())
+        {
+            var profiles = Profiles.Where(p => Catalog[p.Key].System == system).ToDictionary();
+            var paths = all.Where(f => f.SystemFolder == system ||
+                (system is "xbox" or "x360" && f.SystemFolder == RomScan.Review &&
+                 f.FullPath.EndsWith(".iso", StringComparison.OrdinalIgnoreCase) && !results.ContainsKey(f.FullPath)));
+            foreach (var batch in paths.Select(f => f.FullPath).Chunk(system == "nds" ? 8 : 48))
+            {
+                try
+                {
+                    var ids = Run<string[]>(client, 90, "scan", profiles, batch);
+                    if (ids.Length != batch.Length) throw new InvalidDataException("Incomplete native scan.");
+                    for (var i = 0; i < batch.Length; i++)
+                        if (ids[i].Length > 0) results[batch[i]] = ids[i];
+                }
+                catch
+                {
+                    foreach (var path in batch) results[path] = "?";
+                }
+            }
+        }
+        return results;
+    }
+
+    internal static void Install(DeckClient client, OptimizerGame game)
+    {
+        if (!game.UseRecomp) throw new InvalidOperationException("Select a supported native release.");
+        var profile = new Dictionary<string, JsonElement> { [game.RecompId] = Profiles[game.RecompId] };
+        var result = Run<string>(client, 480, "install", profile, game.RecompId, game.RomPath, PadScript());
+        if (result != "installed") throw new InvalidOperationException(result);
+    }
+
+    private static T Run<T>(DeckClient client, int timeout, string action, Dictionary<string, JsonElement> profiles,
+        params string[] args)
+    {
+        var argv = new[] { Resource("recomp.py"), action, JsonSerializer.Serialize(profiles) }.Concat(args);
+        var output = client.Execute("python3 -c " + string.Join(" ", argv.Select(DeckClient.ShQuote)), timeout);
+        var line = output.Split('\n').LastOrDefault(s => s.StartsWith("SESAME:", StringComparison.Ordinal));
+        if (line != null && JsonSerializer.Deserialize<T>(line[7..]) is { } result) return result;
+        throw new InvalidOperationException("Native setup did not finish. Check Python 3 and the Deck connection.");
+    }
+}

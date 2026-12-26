@@ -203,10 +203,6 @@ public sealed class MiiFormatSwitch : IMiiFormat
         var editable = result.AsSpan(RecordsOffset + slot * RecordSize, RecordSize);
         MiiText.WriteFixed(editable.Slice(0x1C, 20), appearance.Name, bigEndian: false);
         editable[0] = (byte)appearance.HairStyle;
-        editable[1] = (byte)SetBits(editable[1], 0, 7, (uint)appearance.Height);
-        editable[1] = (byte)SetBits(editable[1], 7, 1, (uint)appearance.MoleType);
-        editable[2] = (byte)SetBits(editable[2], 0, 7, (uint)appearance.Build);
-        editable[2] = (byte)SetBits(editable[2], 7, 1, (uint)appearance.HairFlip);
         editable[3] = (byte)((editable[3] & 0x80) | appearance.HairColor);
         editable[4] = (byte)((appearance.IsFemale ? 0x80 : 0) | appearance.EyeColor);
         editable[0x15] = (byte)SetBits(editable[0x15], 0, 4, (uint)appearance.FavoriteColor);
@@ -216,6 +212,10 @@ public sealed class MiiFormatSwitch : IMiiFormat
             WriteDatabaseChecksum(result);
             return result;
         }
+        editable[1] = (byte)SetBits(editable[1], 0, 7, (uint)appearance.Height);
+        editable[1] = (byte)SetBits(editable[1], 7, 1, (uint)appearance.MoleType);
+        editable[2] = (byte)SetBits(editable[2], 0, 7, (uint)appearance.Build);
+        editable[2] = (byte)SetBits(editable[2], 7, 1, (uint)appearance.HairFlip);
         editable[5] = (byte)appearance.EyebrowColor;
         editable[6] = (byte)appearance.MouthColor;
         editable[7] = (byte)appearance.BeardColor;
@@ -320,6 +320,26 @@ public sealed class MiiFormatSwitch : IMiiFormat
         }
 
         var record = new byte[RecordSize];
+        // Use the neutral CoreData proportions for a new avatar. Never normalise an imported record.
+        record[0] = 1;
+        record[1] = record[2] = 64;
+        record[3] = record[5] = record[7] = 1;
+        record[4] = record[8] = 8;
+        record[6] = 19;
+        record[9] = 2;
+        record[10] = 1;
+        record[11] = 12 | (4 << 5);
+        record[12] = 6;
+        record[14] = 9 | (3 << 5);
+        record[15] = 13 | (3 << 5);
+        record[16] = 10 | (4 << 5);
+        record[17] = 10 | (3 << 5);
+        record[18] = 2 | (4 << 5);
+        record[19] = 20;
+        record[23] = 2 << 4;
+        record[24] = 4 | (6 << 4);
+        record[25] = 2 | (7 << 4);
+        record[26] = record[27] = 4 | (4 << 4);
         MiiText.WriteFixed(record.AsSpan(0x1C, 20), name, bigEndian: false);
         uuid.CopyTo(record, 0x30);
         MiiCrc16.WriteBigEndian(record.AsSpan(0x40, 2), MiiCrc16.Compute(record.AsSpan(0, 0x40)));

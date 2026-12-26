@@ -2,210 +2,261 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:Sesame.Deck.Views"
              x:Class="Sesame.Deck.Views.SettingsPage">
-  <DockPanel Margin="12">
-    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-      <Button Classes="accent" Content="Close" Click="Close_Click" Margin="0"/>
-    </StackPanel>
-    <TabControl>
-      <TabItem Header="General">
-        <ScrollViewer>
-          <StackPanel MaxWidth="640" HorizontalAlignment="Left" Margin="4,12,4,4">
-            <TextBlock Text="Appearance" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock Text="Theme" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,0,0,24">
-              <RadioButton x:Name="DarkThemeBox" Content="Dark" GroupName="Theme" IsCheckedChanged="Theme_Changed"/>
-              <RadioButton x:Name="LightThemeBox" Content="Light" GroupName="Theme" IsCheckedChanged="Theme_Changed"/>
-            </StackPanel>
-
-            <TextBlock Text="Steam tabs" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
-                       Text="How SESAME groups optimized ROMs in Steam. Hydra games and native apps (Kodi, Stremio, …) get their own tabs (Hydra / Apps). Old SESAME tabs are removed on the next optimize; Hydra, Steam ROM Manager and manual collections stay."/>
-            <RadioButton x:Name="TabsPlatformBox" GroupName="SteamTabs" Margin="0,0,0,6" IsCheckedChanged="SteamTabs_Changed">
-              <TextBlock TextWrapping="Wrap">
-                <Run FontWeight="SemiBold" Text="By platform"/>
-                <Run Text=" — one tab per system (NES, SNES, PSX, PS2, …), including new folders."/>
-              </TextBlock>
-            </RadioButton>
-            <RadioButton x:Name="TabsBrandBox" GroupName="SteamTabs" Margin="0,0,0,6" IsCheckedChanged="SteamTabs_Changed">
-              <TextBlock TextWrapping="Wrap">
-                <Run FontWeight="SemiBold" Text="By brand"/>
-                <Run Text=" — Nintendo, PlayStation, Sega, Arcade, Xbox. Unknown systems go to their brand or their own tab."/>
-              </TextBlock>
-            </RadioButton>
-            <RadioButton x:Name="TabsEmulationBox" GroupName="SteamTabs" Margin="0,0,0,24" IsCheckedChanged="SteamTabs_Changed">
-              <TextBlock TextWrapping="Wrap">
-                <Run FontWeight="SemiBold" Text="One tab: Emulation"/>
-                <Run Text=" — all emulated games in one Steam collection."/>
-              </TextBlock>
-            </RadioButton>
-
-            <TextBlock Text="SteamGridDB" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
-                       Text="The API key is stored for this user account and is never shown on screen."/>
-            <TextBlock Text="API key" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-            <DockPanel Margin="0,0,0,8">
-              <Button DockPanel.Dock="Right" Content="Remove" Click="ClearKey_Click" Margin="8,0,0,0"/>
-              <Button DockPanel.Dock="Right" Classes="accent" Content="Save" Click="SaveKey_Click"/>
-              <TextBox x:Name="KeyBox" PasswordChar="•" Watermark="Paste a new key to replace the stored secret"/>
+    <DockPanel Margin="16">
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelAlt}" CornerRadius="10" Padding="12,10" Margin="0,12,0,0">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Done" Click="Close_Click" Classes="accent" Margin="0"/>
+                <Button DockPanel.Dock="Right" Content="Save paths" Click="SaveLibrary_Click"/>
+                <Button DockPanel.Dock="Right" Content="Revert paths" Click="Revert_Click"/>
+                <TextBlock x:Name="LibraryStatus" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Text="Settings save on close. API keys require verification." Foreground="{DynamicResource Muted}"/>
             </DockPanel>
-            <Button Content="Create a key" Click="OpenKeyLink_Click" HorizontalAlignment="Left"/>
-            <TextBlock x:Name="KeyStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,10,0,0"/>
+        </Border>
+        <Border DockPanel.Dock="Left" Width="190" Background="{DynamicResource Panel}" CornerRadius="12" Padding="10">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Margin="4,2,0,14"/>
+                    <TextBlock Text="Find a setting" Foreground="{DynamicResource Muted}" Margin="4,0,0,6"/>
+                    <TextBox x:Name="SettingQuery" Margin="0,0,0,12"/>
+                </StackPanel>
+                <ListBox x:Name="SettingNav" Background="Transparent" BorderThickness="0">
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem">
+                            <Setter Property="Padding" Value="6,3"/>
+                            <Setter Property="MinHeight" Value="32"/>
+                        </Style>
+                    </ListBox.Styles>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate><TextBlock Text="{Binding Title}" Margin="4,2" FontWeight="SemiBold"/></DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+        <DockPanel Margin="18,0,0,0">
+            <TextBlock DockPanel.Dock="Top" x:Name="SettingTitle" FontSize="19" FontWeight="SemiBold" Foreground="{DynamicResource Accent}" Margin="6,6,0,12"/>
+            <Grid x:Name="SettingPanels">
+                <Grid IsVisible="False">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="6,8,12,16">
+                    <TextBlock Text="Appearance" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                                <TextBlock Text="Theme" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,0,0,24">
+                                  <RadioButton x:Name="DarkThemeBox" Content="Dark" GroupName="Theme" IsCheckedChanged="Theme_Changed"/>
+                                  <RadioButton x:Name="LightThemeBox" Content="Light" GroupName="Theme" IsCheckedChanged="Theme_Changed"/>
+                                </StackPanel>
 
-            <Button Content="Switch to Desktop Mode (SteamOS)" Click="Desktop_Click"
-                    HorizontalAlignment="Left" Margin="0,24,0,0"/>
-            <TextBlock FontSize="13" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"
-                       Text="Optimize briefly closes Steam. Do that in Desktop Mode if SESAME is running from Game Mode."/>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
-      <TabItem Header="Covers">
-        <ScrollViewer>
-          <StackPanel Margin="4,12,4,4">
-            <TextBlock Text="Category masks" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"
-                       Text="A colored bar with a console logo on top of the cover. Turn this on or off per platform. Hydra is off by default: those games often already have artwork. Apps (Kodi, Stremio, …) are also off by default. The Artwork mask switch is the master: if it is off, nothing gets a mask."/>
-            <CheckBox x:Name="MasksMasterBox" Content="Use category masks"
-                      Margin="0,0,0,14" IsCheckedChanged="MasksMaster_Changed"/>
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-              <Button Content="Defaults" Click="MasksDefault_Click"/>
-              <Button Content="All on" Click="MasksAllOn_Click"/>
-              <Button Content="All off" Click="MasksAllOff_Click"/>
-            </StackPanel>
-            <ItemsControl x:Name="MaskList">
-              <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                  <WrapPanel/>
-                </ItemsPanelTemplate>
-              </ItemsControl.ItemsPanel>
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <CheckBox Content="{Binding Name}" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                            Width="170" Margin="0,0,12,10"/>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
-      <TabItem Header="Data">
-        <ScrollViewer>
-          <StackPanel MaxWidth="640" HorizontalAlignment="Left" Margin="4,12,4,4">
-            <TextBlock Text="What SESAME stores" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock x:Name="DataIntro" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"/>
-            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                       Text="• secrets/ — SSH, API keys (hidden)"/>
-            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                       Text="• optimizer-cache/ — game list per Deck, without artwork files"/>
-            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                       Text="• art-cache / store-cache — downloaded covers and store thumbnails"/>
-            <TextBlock TextWrapping="Wrap" Margin="0,0,0,16"
-                       Text="• optimizer-picks.json — your cover choices (not secrets)"/>
-            <Button Content="Clear artwork and search cache" Click="ClearCaches_Click" HorizontalAlignment="Left"/>
-            <TextBlock x:Name="CacheStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,10,0,0"/>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
-      <TabItem Header="Paths">
-        <ScrollViewer>
-          <StackPanel MaxWidth="640" HorizontalAlignment="Left" Margin="4,12,4,4">
-            <TextBlock Text="Library folders" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"
-                       Text="ROM, Hydra and other game roots on the Steam Deck. After you save, SESAME creates the empty system folders, Hydra/Lutris/Other dirs, and Switch mods/saves for the emulators you use. No game list is shipped or written."/>
-            <TextBlock Text="ROMs" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-            <TextBox x:Name="RomsRootBox" Margin="0,0,0,12"/>
-            <TextBlock Text="Hydra games" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-            <TextBox x:Name="HydraRootBox" Margin="0,0,0,12"/>
-            <TextBlock Text="Lutris games" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-            <TextBox x:Name="LutrisRootBox" Margin="0,0,0,12"/>
-            <TextBlock Text="Other non-Steam games" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
-            <TextBox x:Name="OtherGamesBox" Margin="0,0,0,16"/>
-            <TextBlock Text="Switch emulators" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
-                       Text="SESAME creates mods and save folders only for the Switch emulators you use (Eden, Yuzu, Ryujinx, Citron)."/>
-            <CheckBox x:Name="UseEdenBox" Content="Eden" Margin="0,0,0,6"/>
-            <CheckBox x:Name="UseYuzuBox" Content="Yuzu" Margin="0,0,0,6"/>
-            <CheckBox x:Name="UseRyujinxBox" Content="Ryujinx" Margin="0,0,0,6"/>
-            <CheckBox x:Name="UseCitronBox" Content="Citron" Margin="0,0,0,12"/>
+                                <TextBlock Text="Steam tabs" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
+                                           Text="Choose how games appear in Steam after your next sync. PC games and apps have separate collections."/>
+                                <RadioButton x:Name="TabsPlatformBox" GroupName="SteamTabs" Margin="0,0,0,6" IsCheckedChanged="SteamTabs_Changed">
+                                  <TextBlock TextWrapping="Wrap">
+                                    <Run FontWeight="SemiBold" Text="By platform"/>
+                                    <Run Text=" — one tab per system (NES, SNES, PSX, PS2, …), including new folders."/>
+                                  </TextBlock>
+                                </RadioButton>
+                                <RadioButton x:Name="TabsBrandBox" GroupName="SteamTabs" Margin="0,0,0,6" IsCheckedChanged="SteamTabs_Changed">
+                                  <TextBlock TextWrapping="Wrap">
+                                    <Run FontWeight="SemiBold" Text="By brand"/>
+                                    <Run Text=" — Nintendo, PlayStation, Sega, Arcade, Xbox. Unknown systems go to their brand or their own tab."/>
+                                  </TextBlock>
+                                </RadioButton>
+                                <RadioButton x:Name="TabsEmulationBox" GroupName="SteamTabs" Margin="0,0,0,24" IsCheckedChanged="SteamTabs_Changed">
+                                  <TextBlock TextWrapping="Wrap">
+                                    <Run FontWeight="SemiBold" Text="One tab: Emulation"/>
+                                    <Run Text=" — all emulated games in one Steam collection."/>
+                                  </TextBlock>
+                                </RadioButton>
 
-            <TextBlock Text="Switch paths (read-only)" FontWeight="SemiBold" FontSize="15" Margin="0,8,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
-                       Text="These paths follow the ROM root and selected Switch emulators automatically."/>
-            <TextBlock x:Name="SwitchPathsText" TextWrapping="Wrap" Margin="0,0,0,20"/>
+                                <Button Content="Switch to Desktop Mode (SteamOS)" Click="Desktop_Click"
+                                        HorizontalAlignment="Left" Margin="0,24,0,0"/>
+                                <TextBlock FontSize="13" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Text="Sync briefly closes Steam. Do that in Desktop Mode if SESAME is running from Game Mode."/>
+                    </StackPanel></ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="6,8,12,16">
+                    <TextBlock Text="Library folders" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"
+                                           Text="Scan mixed folders on your Deck or SD card. Games stay where they are. The main ROM folder also determines the default location of emulator data."/>
+                                <CheckBox x:Name="AutoScanBox" Content="Refresh the library after connecting" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="AutoCoversBox" Content="Look up missing covers online" Margin="0,0,0,4"/>
+                                <TextBlock Text="Online searches can share titles and ROM names with Steam, Libretro on GitHub and optionally SteamGridDB." Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Left" Content="Find ROM folders" x:Name="DetectButton" Click="DetectFolders_Click"/>
+                        <Button DockPanel.Dock="Left" Content="Use default paths" Click="DefaultPaths_Click"/>
+                        <TextBlock Text="Review suggestions before saving." VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                    </DockPanel>
+                    <TextBlock Text="Extra scan folders · one absolute Deck path per line" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <TextBox x:Name="ExtraFoldersBox" AcceptsReturn="True" Height="78" Margin="0,0,0,12"/>
+                                <TextBlock Text="Main ROM folder" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <TextBox x:Name="RomsRootBox" Margin="0,0,0,12"/>
+                                <TextBlock Text="Hydra games" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <TextBox x:Name="HydraRootBox" Margin="0,0,0,12"/>
+                                <TextBlock Text="Lutris games" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <TextBox x:Name="LutrisRootBox" Margin="0,0,0,12"/>
+                                <TextBlock Text="Other non-Steam games" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <TextBox x:Name="OtherGamesBox" Margin="0,0,0,16"/>
 
-            <TextBlock Text="Disc emulator paths" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,14"
-                       Text="Leave an override empty to use the effective default shown below it. User is the emulator data folder; textures, mods and saves may be overridden independently."/>
+                    </StackPanel></ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="6,8,12,16">
+                    <TextBlock Text="Switch emulators" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
+                                           Text="SESAME creates mods and save folders only for the Switch emulators you use (Eden, Yuzu, Ryujinx, Citron)."/>
+                                <CheckBox x:Name="UseEdenBox" Content="Eden" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="UseYuzuBox" Content="Yuzu" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="UseRyujinxBox" Content="Ryujinx" Margin="0,0,0,6"/>
+                                <CheckBox x:Name="UseCitronBox" Content="Citron" Margin="0,0,0,12"/>
 
-            <TextBlock Text="Dolphin" FontWeight="SemiBold" Margin="0,0,0,8"/>
-            <TextBlock Text="User override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DolphinUserBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DolphinUserEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Textures override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DolphinTexturesBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DolphinTexturesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Mods override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DolphinModsBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DolphinModsEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Saves user root override (contains Wii/title and GC; display only in v1)" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DolphinSavesBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DolphinSavesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <Button Content="Reset Dolphin overrides" Click="ResetDolphinPaths_Click" HorizontalAlignment="Left" Margin="0,0,0,20"/>
+                                <TextBlock Text="Switch paths (read-only)" FontWeight="SemiBold" FontSize="15" Margin="0,8,0,8"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
+                                           Text="These paths follow the ROM root and selected Switch emulators automatically."/>
+                                <TextBlock x:Name="SwitchPathsText" TextWrapping="Wrap" Margin="0,0,0,20"/>
 
-            <TextBlock Text="DuckStation" FontWeight="SemiBold" Margin="0,0,0,8"/>
-            <TextBlock Text="User override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DuckStationUserBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DuckStationUserEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Textures override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DuckStationTexturesBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DuckStationTexturesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Mods override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DuckStationModsBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DuckStationModsEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Saves override (display only in v1)" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="DuckStationSavesBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="DuckStationSavesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <Button Content="Reset DuckStation overrides" Click="ResetDuckStationPaths_Click" HorizontalAlignment="Left" Margin="0,0,0,20"/>
 
-            <TextBlock Text="PCSX2" FontWeight="SemiBold" Margin="0,0,0,8"/>
-            <TextBlock Text="User override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="Pcsx2UserBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="Pcsx2UserEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Textures override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="Pcsx2TexturesBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="Pcsx2TexturesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Mods override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="Pcsx2ModsBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="Pcsx2ModsEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <TextBlock Text="Saves override (display only in v1)" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
-            <TextBox x:Name="Pcsx2SavesBox" Margin="0,0,0,3"/>
-            <TextBlock x:Name="Pcsx2SavesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
-            <Button Content="Reset PCSX2 overrides" Click="ResetPcsx2Paths_Click" HorizontalAlignment="Left" Margin="0,0,0,20"/>
+                    </StackPanel></ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="6,8,12,16">
+                    <TextBlock Text="Disc emulator paths" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,14"
+                                           Text="Leave an override empty to use the effective default shown below it. User is the emulator data folder; textures, mods and saves may be overridden independently."/>
 
-            <Button Classes="accent" Content="Save paths" Click="SaveLibrary_Click" HorizontalAlignment="Left"/>
-            <TextBlock x:Name="LibraryStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,10,0,0"/>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
-      <TabItem Header="Emulators">
-        <views:LaunchersPage x:Name="Launchers" Margin="4,12,4,0"/>
-      </TabItem>
-      <TabItem Header="Updates">
-        <ScrollViewer>
-          <StackPanel MaxWidth="640" HorizontalAlignment="Left" Margin="4,12,4,4">
-            <TextBlock Text="SESAME updates" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
-            <TextBlock x:Name="UpdateVersion" TextWrapping="Wrap" Margin="0,0,0,12"/>
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"
-                       Text="Checks GitHub for a newer release, downloads this build, replaces the installed files and restarts SESAME."/>
-            <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
-            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
-              <Button Content="Check for updates" Click="CheckUpdate_Click"/>
-              <Button x:Name="InstallUpdateBtn" Classes="accent" Content="Install and restart"
-                      IsEnabled="False" Click="InstallUpdate_Click"/>
-            </StackPanel>
-            <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
-          </StackPanel>
-        </ScrollViewer>
-      </TabItem>
-    </TabControl>
-  </DockPanel>
+                                <TextBlock Text="Dolphin" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="User override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DolphinUserBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DolphinUserEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Textures override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DolphinTexturesBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DolphinTexturesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Mods override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DolphinModsBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DolphinModsEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Saves user root override (contains Wii/title and GC; display only in v1)" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DolphinSavesBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DolphinSavesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <Button Content="Reset Dolphin overrides" Click="ResetDolphinPaths_Click" HorizontalAlignment="Left" Margin="0,0,0,20"/>
+
+                                <TextBlock Text="DuckStation" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="User override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DuckStationUserBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DuckStationUserEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Textures override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DuckStationTexturesBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DuckStationTexturesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Mods override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DuckStationModsBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DuckStationModsEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Saves override (display only in v1)" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="DuckStationSavesBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="DuckStationSavesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <Button Content="Reset DuckStation overrides" Click="ResetDuckStationPaths_Click" HorizontalAlignment="Left" Margin="0,0,0,20"/>
+
+                                <TextBlock Text="PCSX2" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <TextBlock Text="User override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="Pcsx2UserBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="Pcsx2UserEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Textures override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="Pcsx2TexturesBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="Pcsx2TexturesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Mods override" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="Pcsx2ModsBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="Pcsx2ModsEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <TextBlock Text="Saves override (display only in v1)" Foreground="{DynamicResource Muted}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="Pcsx2SavesBox" Margin="0,0,0,3"/>
+                                <TextBlock x:Name="Pcsx2SavesEffective" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+                                <Button Content="Reset PCSX2 overrides" Click="ResetPcsx2Paths_Click" HorizontalAlignment="Left" Margin="0,0,0,20"/>
+
+
+                    </StackPanel></ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <views:LaunchersPage x:Name="Launchers" Margin="4,12,4,0"/>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer>
+                      <StackPanel Margin="4,12,4,4">
+                        <TextBlock Text="Category masks" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"
+                                   Text="Add a platform label to Steam covers. Choose which systems use it below. Your original images stay intact."/>
+                        <CheckBox x:Name="MasksMasterBox" Content="Use category masks"
+                                  Margin="0,0,0,14" IsCheckedChanged="MasksMaster_Changed"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                          <Button Content="Defaults" Click="MasksDefault_Click"/>
+                          <Button Content="All on" Click="MasksAllOn_Click"/>
+                          <Button Content="All off" Click="MasksAllOff_Click"/>
+                        </StackPanel>
+                        <ItemsControl x:Name="MaskList">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <WrapPanel/>
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <CheckBox Content="{Binding Name}" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                        Width="170" Margin="0,0,12,10"/>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="6,8,12,16">
+                    <TextBlock Text="Optional cover source" FontWeight="SemiBold" FontSize="18" Margin="0,0,0,8"/>
+                    <TextBlock Text="Steam and Libretro work without a key. Save a SteamGridDB key here for additional artwork." TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,20"/>
+                    <TextBlock Text="SteamGridDB" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,10"
+                                           Text="The API key is stored for this user account and is never shown on screen."/>
+                                <TextBlock Text="API key" Foreground="{DynamicResource Muted}" Margin="0,0,0,6"/>
+                                <DockPanel Margin="0,0,0,8">
+                                  <Button DockPanel.Dock="Right" Content="Remove" Click="ClearKey_Click" Margin="8,0,0,0"/>
+                                  <Button DockPanel.Dock="Right" Classes="accent" Content="Verify and save" Click="SaveKey_Click"/>
+                                  <TextBox x:Name="KeyBox" PasswordChar="•" Watermark="Paste a new key to replace the stored secret"/>
+                                </DockPanel>
+                                <Button Content="Create a key" Click="OpenKeyLink_Click" HorizontalAlignment="Left"/>
+                                <TextBlock x:Name="KeyStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,10,0,0"/>
+
+
+                    </StackPanel></ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer>
+                      <StackPanel MaxWidth="640" HorizontalAlignment="Left" Margin="4,12,4,4">
+                        <TextBlock Text="What SESAME stores" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="DataIntro" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="• secrets/ — SSH, API keys (hidden)"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="• optimizer-cache/ — game list per Deck, without artwork files"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="• art-cache / store-cache — downloaded covers and store thumbnails"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,0,0,16"
+                                   Text="• optimizer-picks.json — your cover choices (not secrets)"/>
+                        <Button Content="Clear artwork and search cache" Click="ClearCaches_Click" HorizontalAlignment="Left"/>
+                        <TextBlock x:Name="CacheStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,10,0,0"/>
+                      </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+                <Grid IsVisible="False">
+                    <ScrollViewer>
+                      <StackPanel MaxWidth="640" HorizontalAlignment="Left" Margin="4,12,4,4">
+                        <TextBlock Text="SESAME updates" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="UpdateVersion" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                        <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"
+                                   Text="Checks GitHub for a newer release, downloads this build, replaces the installed files and restarts SESAME."/>
+                        <TextBlock x:Name="UpdateNotes" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,0,0,16"/>
+                        <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,12">
+                          <Button Content="Check for updates" Click="CheckUpdate_Click"/>
+                          <Button x:Name="InstallUpdateBtn" Classes="accent" Content="Install and restart"
+                                  IsEnabled="False" Click="InstallUpdate_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+                      </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+        </DockPanel>
+    </DockPanel>
 </UserControl>

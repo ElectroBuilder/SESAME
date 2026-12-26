@@ -14,15 +14,16 @@ public static class SteamSelfShortcut
     public const string AppName = "SESAME";
     public const string ShortcutPath = "SESAME-APP";
 
-    public static void Ensure(DeckClient client)
+    public static void Ensure(DeckClient client, string? configDir = null)
     {
         var exe = LauncherPath(client);
         if (string.IsNullOrEmpty(exe) || !client.Exists(exe)) return;
 
-        var configs = SteamShortcuts.FindUserConfigs(client);
+        IReadOnlyList<string> configs = SteamShortcuts.FindUserConfigs(client).Take(1).ToList();
         if (configs.Count == 0) return;
 
-        var shortcuts = SteamShortcuts.LoadAll(client, configs);
+        if (configDir != null) configs = [configDir];
+        var shortcuts = SteamShortcuts.Load(client, configs[0]);
         shortcuts.RemoveAll(SteamShortcuts.IsSesameLauncher);
 
         var item = new SteamShortcut
@@ -40,7 +41,7 @@ public static class SteamSelfShortcut
 
         foreach (var config in configs)
         {
-            SteamShortcuts.Save(client, config, shortcuts);
+            SteamShortcuts.Save(client, config, shortcuts, backupExisting: configDir == null);
             WriteArtwork(client, DeckClient.Combine(config, "grid"), item.AppId);
         }
     }
@@ -65,7 +66,7 @@ public static class SteamSelfShortcut
 
     private static void WriteArtworkForExisting(DeckClient client)
     {
-        var configs = SteamShortcuts.FindUserConfigs(client);
+        IReadOnlyList<string> configs = SteamShortcuts.FindUserConfigs(client).Take(1).ToList();
         if (configs.Count == 0) return;
         var shortcuts = SteamShortcuts.LoadAll(client, configs);
         foreach (var item in shortcuts.Where(SteamShortcuts.IsSesameLauncher))

@@ -8,6 +8,7 @@ namespace Sesame.Deck.Views;
 
 public partial class RemoteDialog : Window
 {
+    public Action? BeforeConnect { get; set; }
     public bool Connected { get; private set; }
 
     public RemoteDialog()
@@ -45,6 +46,7 @@ public partial class RemoteDialog : Window
             if (!string.IsNullOrWhiteSpace(KeyBox.Text))
                 SshSecrets.ImportFromFile(profile.Id, KeyBox.Text.Trim());
             profiles.Save();
+            BeforeConnect?.Invoke();
             await DeckSession.Current.ConnectRemoteAsync(profile);
             Connected = true;
             Close();
