@@ -24,11 +24,13 @@ SESAME is unofficial and is not affiliated with Valve, Nintendo, or any other ga
 
 Automatic refresh and online cover lookup are enabled by default. Change either in **Settings → Paths** and choose **Save paths**. Online artwork requests can send titles and ROM names to the Libretro thumbnail repositories on GitHub, Steam and, when configured, SteamGridDB. With automatic lookup disabled, cached and local images remain available. Explicit cover searches still use the network.
 
-## Native N64 games on Steam Deck
+## Native games on Steam Deck
 
-Scan your own dumps, then open **Library → Native recomps**. SESAME checks the actual cartridge version locally. New exact matches default to a native Linux build. To upgrade an existing emulator shortcut, choose **Use native recomp on sync**. Use **Select visible** to limit the selection and confirm **Sync to Steam**. This works from the Deck and from Windows over SSH.
+Open **Library → Recomps** to search the cross-console project directory or review newer releases. The directory uses an adapted [PortedGames](https://portedgames.com/recompiled-games/) list under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Daily checks during library scans contact GitHub for public metadata. Turn them off in the Recomps window to keep the cached list offline.
 
-The Deck downloads the project release, checks its SHA-256 and prepares a copy of the game data. Native saves are separate. Clear the native option and sync again to return to the emulator. **Automatic gamepads** manages Steam Input per shortcut for supported native games, RetroArch and GameCube. Wii motion uses a separate Joy-Con setup.
+Scan your own dumps, then open **Library → Native recomps** for installable matches on N64, GameCube, DS, 3DS, Xbox and Xbox 360. Both the Deck app and Windows over SSH check game data locally. Select **Use native recomp on sync** to switch an existing emulator tile. Use **Select visible** to limit the selection and confirm **Sync to Steam**. The Deck verifies and installs a pinned Linux build. Keep the original game file available. Some ports compile game data at first launch.
+
+**Automatic gamepads** manages Steam Input for supported shortcuts. **Check Deck controllers** shows visible SDL mappings, missing controls and known local player limits. The game controls in-session reconnection, player order and special hardware. Wii motion uses a separate Joy-Con setup.
 
 See [supported ROM versions, controller behaviour and recovery](docs/native-recomps.md).
 

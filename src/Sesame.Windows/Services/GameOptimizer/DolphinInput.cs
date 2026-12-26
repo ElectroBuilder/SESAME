@@ -315,7 +315,7 @@ public static class DolphinInput
         var text = ReadUtf8(client, path);
         if (string.IsNullOrWhiteSpace(text) || !text.Contains("[GCPad1]", StringComparison.OrdinalIgnoreCase))
         {
-            client.WriteText(path, GcPad(GcPadDevice));
+            client.WriteText(path, GcPad(GcPadDevice) + (string.IsNullOrWhiteSpace(text) ? "" : "\n" + text));
             return;
         }
 

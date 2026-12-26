@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.13.1 — 2026-12-26
+
+Update SESAME on Windows and Steam Deck from **Settings → Updates**. Sync affected games to Steam again to refresh their shortcuts and controller scripts. Restart the game after changing controllers.
+
+### Native games
+
+- Detect manually added Linux x64 games during sync, including files without extensions and paths with spaces. Verified Linux games can launch without forcing Proton.
+- Recognize more Xbox disc layouts and check stable releases for supported native projects. Keep previous results if a project is temporarily unavailable.
+- Include the missing `pipelines.bin` for Luigi's Mansion. Sync it again to install the revised profile alongside the existing version.
+
+### Controllers
+
+- Fill unused Dolphin GameCube controller ports for up to four players. Distinguish identical gamepads, avoid counting the Deck twice when Steam Input is active and preserve manual port settings.
+- Extend automatic Steam Input to more emulators and manually added Linux games. Respect locked emulator settings and keep Wii motion controls separate.
+- Show updated local player limits for Mario Kart 64 and Star Fox 64.
+
 ## 0.13.0 — 2026-12-26
 
 This release includes the library and workspace improvements developed since v0.10.12. Open Settings → Updates to install it on Windows or Steam Deck. Close your emulator before saving Mii changes and keep a backup.

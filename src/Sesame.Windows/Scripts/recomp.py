@@ -68,7 +68,7 @@ def read_at(stream, offset, size):
 def xbox_id(stream, length, system):
     """Only inspect the root directory and title metadata in plain disc images."""
     wanted = b'default.xbe' if system == 'xbox' else b'default.xex'
-    for base in (0, 0x30600 * 2048, 0xfd90000, 0x2080000, 0x2000000):
+    for base in (0, 0x18300000, 0xfd90000, 0x2080000, 0x89d80000):
         if base + 0x10000 + 28 > length:
             continue
         header = read_at(stream, base + 0x10000, 28)
@@ -195,7 +195,7 @@ def file_digest(path):
 def unpack_port(package, dest, game):
     # The allowlist is from the embedded release profile, never from downloaded metadata.
     mapping = game['files']
-    def extract(archive, entries):
+    def extract(entries):
         remaining = set(mapping)
         budget = 640 * MIB
         for name, size, regular, opener in entries:
@@ -218,10 +218,10 @@ def unpack_port(package, dest, game):
         shutil.copyfile(package, dest / game['exe'])
     elif game['asset'].endswith('.zip'):
         with zipfile.ZipFile(package) as z:
-            extract(z, ((m.filename, m.file_size, not m.is_dir(), lambda: z.open(m)) for m in z.infolist()))
+            extract((m.filename, m.file_size, not m.is_dir(), lambda: z.open(m)) for m in z.infolist())
     else:
         with tarfile.open(package, mode='r:gz') as t:
-            extract(t, ((m.name, m.size, m.isfile(), lambda: t.extractfile(m)) for m in t))
+            extract((m.name, m.size, m.isfile(), lambda: t.extractfile(m)) for m in t)
 
 
 def unpack(package, dest, game):
@@ -322,7 +322,10 @@ def install(root, key, game, rom, launcher):
             raise ValueError('Different game data already exists in ' + str(config))
     # Keep saves and options outside the versioned program directory. A failed
     # update never replaces the previous release or touches Steam.
-    app = home / game['sha256'][:16]
+    # A revised file list can use the same archive. Keep the previous install intact.
+    revision = game.get('revision', 1)
+    suffix = f'-r{revision}' if revision > 1 else ''
+    app = home / (game['sha256'][:16] + suffix)
     if not app.exists():
         with tempfile.TemporaryDirectory(dir=home) as tmp:
             package = Path(tmp) / 'release'

@@ -314,7 +314,8 @@ public static class GameOptimizerService
             Report(progress, "Write shortcut", game.DisplayName, pct, i + 1, n);
             try
             {
-                RepairPcGameLaunch(game);
+                if (SteamCompat.IsManualLinuxCandidate(game)) SteamCompat.DetectManualPort(client, game);
+                else RepairPcGameLaunch(game);
                 if (!game.UseRecomp) EnsureExecutable(client, LaunchComposer.ExePath(game.Target));
                 var shortcut = SteamShortcuts.Build(game, client.Home);
                 SteamShortcuts.Upsert(shortcuts, shortcut, overwrite: OptimizerSettings.OverwriteShortcuts);

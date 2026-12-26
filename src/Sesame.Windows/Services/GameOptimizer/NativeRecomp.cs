@@ -11,7 +11,10 @@ namespace Sesame.Services.GameOptimizer;
 public static class NativeRecomp
 {
     internal sealed record Recipe(string Title, string Region, string Repo, string Tag, string Sha256,
-        string System = "n64", int Players = 0, string Controls = "");
+        string System = "n64", int Players = 0, string Controls = "", int Revision = 1)
+    {
+        public string InstallFolder => Revision > 1 ? $"{Sha256[..16]}-r{Revision}" : Sha256[..16];
+    }
 
     internal static string Resource(string name)
     {
@@ -45,10 +48,12 @@ public static class NativeRecomp
 
     internal static bool NeedsUpgrade(SteamShortcut shortcut, OptimizerGame game) =>
         IsNative(shortcut) && Match(game) is { } recipe &&
-        !shortcut.Exe.Contains("/" + recipe.Sha256[..16] + "/sesame-recomp", StringComparison.Ordinal);
+        !shortcut.Exe.Contains("/" + recipe.InstallFolder + "/sesame-recomp", StringComparison.Ordinal);
 
     public static string Description(OptimizerGame game)
     {
+        if (SteamCompat.IsManualLinuxCandidate(game))
+            return "Local game · SESAME checks Linux executables on sync. The game manages its own data and player slots.";
         if (!game.IsRom) return "";
         if (Match(game) is { } recipe)
             return $"{recipe.Title} ({recipe.Region}) · {recipe.Repo} {recipe.Tag}\nLinux x64 · " +
@@ -67,7 +72,7 @@ public static class NativeRecomp
     public static string CheckGamepads(DeckClient client, OptimizerGame game)
     {
         var recipe = game.UseRecomp ? Match(game) : null;
-        var args = new[] { PadScript(), "--probe", recipe == null ? "gc" : game.RecompId,
+        var args = new[] { PadScript(), "--probe", recipe == null ? game.SystemId : game.RecompId,
             (recipe?.Players ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture) };
         var output = client.Execute("python3 -c " + string.Join(" ", args.Select(DeckClient.ShQuote)), 15);
         var line = output.Split('\n').LastOrDefault(s => s.StartsWith("SESAME:", StringComparison.Ordinal));
@@ -96,7 +101,7 @@ public static class NativeRecomp
     internal static (string Exe, string StartDir, string LaunchOptions) Launch(OptimizerGame game, string home)
     {
         var recipe = Match(game) ?? throw new InvalidOperationException("No matching native release.");
-        var folder = DeckClient.Combine(home, $".local/share/sesame/recomp/{game.RecompId}/{recipe.Sha256[..16]}");
+        var folder = DeckClient.Combine(home, $".local/share/sesame/recomp/{game.RecompId}/{recipe.InstallFolder}");
         return LaunchComposer.ForSteam(SteamCrc.Quote(folder + "/sesame-recomp"), folder,
             Marker(game.RomPath) + (game.AutoGamepads ? "" : " --manual"));
     }

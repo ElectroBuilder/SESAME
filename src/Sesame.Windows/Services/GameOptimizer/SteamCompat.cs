@@ -52,8 +52,35 @@ public static class SteamCompat
         if (game.IsRom) return false;
         if (game.ShortcutKind == ShortcutKind.App) return false;
         if (LooksWindows(game.Target) || LooksWindows(game.RomPath)) return true;
+        if (game.VerifiedLinuxExecutable is { Length: > 0 } path && path == LaunchComposer.ExePath(game.Target))
+            return false;
         if (LooksNativeLinux(game.Target, game.LaunchOptions)) return false;
         return game.ShortcutKind is ShortcutKind.Hydra or ShortcutKind.Game;
+    }
+
+    internal static bool IsManualLinuxCandidate(OptimizerGame game) => game.IsManual &&
+        game.ShortcutKind == ShortcutKind.Game && !LooksWindows(game.Target) && !LooksWindows(game.RomPath)
+        && LaunchComposer.ExePath(game.Target).StartsWith('/');
+
+    // Extensionless ELF binaries are common in ports. Check only the chosen local file,
+    // without executing it or inferring the platform from an online title match.
+    internal static void DetectManualPort(DeckClient client, OptimizerGame game)
+    {
+        game.VerifiedLinuxExecutable = null;
+        if (!IsManualLinuxCandidate(game) || !NeedsProton(game)) return;
+        var path = LaunchComposer.ExePath(game.Target);
+        const string probe = """
+            import os, sys
+            p = sys.argv[1]
+            if os.path.isfile(p):
+                with open(p, 'rb') as f:
+                    h = f.read(20)
+                if h[:6] == b'\x7fELF\x02\x01' and h[18:20] == b'\x3e\x00':
+                    print('linux-x64')
+            """;
+        if (client.Execute("python3 -c " + DeckClient.ShQuote(probe) + " " + DeckClient.ShQuote(path), 12)
+            .Trim() == "linux-x64")
+            game.VerifiedLinuxExecutable = path;
     }
 
     public static string ResolveTool(DeckClient client)

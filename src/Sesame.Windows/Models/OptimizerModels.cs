@@ -72,8 +72,11 @@ public sealed class OptimizerGame : INotifyPropertyChanged
     }
     public bool UseRecomp => HasRecomp && (PreferNative ?? !LaunchLocked);
     public bool AutoGamepads { get; set; } = true;
-    public bool ManageGamepads => IsRom && (UseRecomp || (!LaunchLocked && (IsRetroArch ||
-        (SystemId == "gc" && DolphinInput.IsBound(this)))));
+    public bool ManageGamepads => SteamCompat.IsManualLinuxCandidate(this) ||
+        IsRom && (UseRecomp || !LaunchLocked && SystemId != "wii" &&
+            (IsRetroArch || (SystemId == "gc" && DolphinInput.IsBound(this)) ||
+             !string.IsNullOrWhiteSpace(Target) && SystemId is "ps1" or "ps2" or "ps3" or "psp" or "xbox" or "dc" or "saturn"));
+    internal string? VerifiedLinuxExecutable { get; set; }
     public string LaunchLabel => UseRecomp ? "Native recomp" : EmulatorName;
     public bool NeedsReview => !OptimizeLocked && (!Ready || Duplicate);
     public bool Duplicate { get; set; }

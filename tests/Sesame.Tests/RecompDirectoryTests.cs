@@ -70,6 +70,67 @@ public class RecompDirectoryTests
     }
 
     [Fact]
+    public void RevisedProfileUpgradesTheShortcutEvenWhenTheArchiveIsUnchanged()
+    {
+        var game = new OptimizerGame { RecompId = "luigi", SystemId = "gc", RomPath = "/test.iso" };
+        var tile = SteamShortcuts.Build(game);
+        var hash = NativeRecomp.Catalog["luigi"].Sha256[..16];
+        Assert.Contains($"/{hash}-r2/sesame-recomp", tile.Exe);
+        Assert.False(NativeRecomp.NeedsUpgrade(tile, game));
+        tile.Exe = tile.Exe.Replace("-r2/", "/");
+        Assert.True(NativeRecomp.NeedsUpgrade(tile, game));
+        Assert.Equal(NativeRecomp.Catalog["skate3"].Sha256[..16], NativeRecomp.Catalog["skate3"].InstallFolder);
+    }
+
+    [Fact]
+    public void LatestRequiresSameProjectAndStableVersion()
+    {
+        const string repo = "sample/release";
+        const string github = "https://github.com/sample/release/releases/tag/";
+        Assert.Equal("v1.2.3", RecompDirectory.ReleaseTag(repo, new Uri(github + "v1.2.3")));
+        Assert.Throws<InvalidDataException>(() => RecompDirectory.ReleaseTag(repo, null));
+        Assert.Throws<InvalidDataException>(() => RecompDirectory.ReleaseTag("unrelated/name", new Uri(github + "v1.2.3")));
+        Assert.Throws<InvalidDataException>(() => RecompDirectory.ReleaseTag(repo, new Uri(github + "v1.2.3?asset=bad")));
+    }
+
+    [Fact]
+    public void ManualLinuxBuildKeepsItsOwnPathAndDoesNotGetForcedIntoProton()
+    {
+        const string path = "/home/deck/My Ports/Example";
+        var game = ManualShortcutStore.ToGame(new ManualShortcut
+            { Kind = "Game", Name = "Example", Exe = path, AddedByUser = true });
+        Assert.Equal(path, LaunchComposer.ExePath(game.Target));
+        Assert.True(game.ManageGamepads);
+        game.VerifiedLinuxExecutable = path;
+        Assert.False(SteamCompat.NeedsProton(game));
+        game.Target = "/games/different.exe";
+        Assert.True(SteamCompat.NeedsProton(game));
+        Assert.False(game.ManageGamepads);
+    }
+
+    [Theory]
+    [InlineData("ps1", true)]
+    [InlineData("ps2", true)]
+    [InlineData("ps3", true)]
+    [InlineData("psp", true)]
+    [InlineData("xbox", true)]
+    [InlineData("dc", true)]
+    [InlineData("saturn", true)]
+    [InlineData("wii", false)]
+    [InlineData("unknown", false)]
+    public void GamepadManagementRespectsTheEmulatorAndLockedLaunches(string system, bool managesPads)
+    {
+        var game = new OptimizerGame { SystemId = system, RomPath = "/test.iso" };
+        Assert.False(game.ManageGamepads);
+        game.Target = "/usr/bin/emulator";
+        Assert.Equal(managesPads, game.ManageGamepads);
+        game.IsRetroArch = true;
+        Assert.Equal(system != "wii", game.ManageGamepads);
+        game.LaunchLocked = true;
+        Assert.False(game.ManageGamepads);
+    }
+
+    [Fact]
     public void DeckPadMappingsFitInsideRemoteCommand()
     {
         Assert.True(NativeRecomp.ControllerMappings.Split('\n').Count(l => l.Contains("platform:Linux,")) >= 750);

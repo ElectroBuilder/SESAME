@@ -92,8 +92,8 @@
     "sha256": "f797491440d49673b2ee3b4eac87f3a496ea08df05affe5f1df9065150eaf959",
     "exe": "MarioKart64Recompiled",
     "payload": "2a021e506fc04f2de4503c22aeff53379ba6189d9d0d6876bd4fe9b4755dfd89",
-    "players": 0,
-    "controls": "Standard gamepad. Local player limit unverified for this port."
+    "players": 4,
+    "controls": "Local multiplayer. Use the port's player assignments if needed."
   },
   "mm": {
     "title": "The Legend of Zelda - Majora's Mask",
@@ -140,8 +140,8 @@
     "sha256": "e74932bd0edb6186a015dabaa87b6b24af3d3b5511ff3b0293a2c3331840cdf0",
     "exe": "Starfox64Recompiled",
     "payload": "ec7c475dc78bce04d60fd173c70b1f62534c3a8da414b5b2a5baf4fe61fe192b",
-    "players": 0,
-    "controls": "Standard gamepad. Local player limit unverified for this port."
+    "players": 1,
+    "controls": "This version exposes only the first controller port."
   },
   "sm64": {
     "title": "Super Mario 64",

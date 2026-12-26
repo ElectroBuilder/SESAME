@@ -330,7 +330,7 @@ public partial class GameOptimizerView : UserControl
             OptimizerSettings.OverwriteArtwork,
             OptimizerSettings.UseMasks,
             steamNote + NativeRecomp.SyncNotice(selected),
-            selected.Any(g => g.SystemId == "wii" && DolphinInput.IsBound(g)) ? DolphinInput.DutchGyroHint : null);
+            selected.Any(g => !g.UseRecomp && g.SystemId == "wii" && DolphinInput.IsBound(g)) ? DolphinInput.DutchGyroHint : null);
         if (dlg.ShowDialog() != true) return;
 
         OptimizerSettings.OverwriteShortcuts = dlg.OverwriteShortcuts;

@@ -102,8 +102,11 @@ public static class ManualShortcutStore
 
     public static OptimizerGame ToGame(ManualShortcut item)
     {
-        var steam = LaunchComposer.ForSteam(item.Exe, item.StartDir, item.LaunchOptions);
         var gameKind = item.Kind.Equals("Game", StringComparison.OrdinalIgnoreCase);
+        var target = item.AddedByUser && gameKind && item.Exe.StartsWith('/') && !item.Exe.Contains('"') &&
+                     !item.Exe.Contains(" -", StringComparison.Ordinal) && !item.Exe.StartsWith("/usr/bin/", StringComparison.Ordinal)
+            ? SteamCrc.Quote(item.Exe) : item.Exe;
+        var steam = LaunchComposer.ForSteam(target, item.StartDir, item.LaunchOptions);
         return new OptimizerGame
         {
             DisplayName = item.Name,

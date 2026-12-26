@@ -132,15 +132,107 @@ def default_hints(env):
             pass
 
 
+def gc_slots(pads):
+    names = [p for p in pads if p and p.isprintable() and len(p) <= 128 and not any(ch in p for ch in '[]=;#')]
+    virtual = [p for p in names if 'steam virtual gamepad' in p.lower()]
+    others = [p for p in names if p not in virtual and 'steam deck' not in p.lower()]
+    deck = [] if virtual else [p for p in names if 'steam deck' in p.lower()]
+    indexes = {}
+    slots = []
+    for name in (virtual + others + deck)[:4]:
+        index = indexes.get(name, 0)
+        slots.append('SDL/%d/%s' % (index, name))
+        indexes[name] = index + 1
+    return slots
+
+
 def choose_gc(pads):
-    # Indexes in Dolphin are per device name. Never bind to a virtual pad
-    # merely because Steam is running. It may be disconnected.
-    safe = [p for p in pads if p and p.isprintable() and len(p) <= 128 and not any(ch in p for ch in '[]=;#')]
-    if not safe:
-        return None
-    virtual = next((p for p in safe if 'steam virtual gamepad' in p.lower()), None)
-    external = next((p for p in safe if 'steam deck' not in p.lower()), None)
-    return 'SDL/0/' + (virtual or external or safe[0])
+    return next(iter(gc_slots(pads)), None)
+
+
+def bind_extra_gc(config, slots):
+    """Fill unused Dolphin slots only. Stop managing any slot edited by the user."""
+    import hashlib
+    settings = config / 'Dolphin.ini'
+    mappings = config / 'GCPadNew.ini'
+    marker = config / '.sesame-gc-extra.json'
+    if (not slots or any(p.is_symlink() for p in (settings, mappings, marker))
+            or not settings.is_file() or not mappings.is_file()):
+        return
+    previous = json.loads(marker.read_text(encoding='utf-8')) if marker.is_file() else {}
+    if not previous and len(slots) == 1:
+        return
+    base = mappings.read_bytes().decode('utf-8')
+    ini = settings.read_bytes().decode('utf-8')
+    core = re.search(r'(?ims)^\[Core\][^\n]*\n(.*?)(?=^\[|\Z)', ini)
+    main = re.search(r'(?ims)^\[GCPad1\][^\n]*\n(.*?)(?=^\[|\Z)', base)
+    if not main or not core or not re.search(r'(?im)^Buttons/A\s*=', main[1]):
+        return
+    device = re.compile(r'(?im)^Device[ \t]*=[ \t]*([^\r\n]*)')
+    first = device.search(main[1])
+    if not first or first[1].strip() != slots[0]:
+        return
+    updates = {}
+    content = base
+    body = core[1]
+    available = slots[1:]
+    pad_newline = '\r\n' if '\r\n' in base else '\n'
+    ini_newline = '\r\n' if '\r\n' in ini else '\n'
+
+    def fingerprint(text):
+        return hashlib.sha256(text.strip().encode()).hexdigest()
+
+    def port_info(i):
+        port = re.search(r'(?im)^SIDevice%d[ \t]*=[ \t]*([^\r\n]*)' % i, body)
+        return port, port[1].strip() if port else '0'
+
+    for match in re.finditer(r'(?ims)^\[GCPad([234])\][^\n]*\n(.*?)(?=^\[|\Z)', base):
+        index = int(match[1]) - 1
+        owned = previous.get(str(index))
+        # A manual port change also reserves its device, even if the bindings stayed the same.
+        if not owned or fingerprint(match[2]) != owned['layout'] or port_info(index)[1] != owned['state']:
+            for name in device.findall(match[2]):
+                if name.strip() in available:
+                    available.remove(name.strip())
+    for i in range(1, 4):
+        key = str(i)
+        section = re.search(r'(?ims)^\[GCPad%d\][^\n]*\n(.*?)(?=^\[|\Z)' % (i + 1), content)
+        port, state = port_info(i)
+        owned = previous.get(key)
+        if owned:
+            if not section or fingerprint(section[1]) != owned['layout'] or state != owned['state']:
+                continue
+        elif (section and section[1].strip()) or state != '0':
+            continue
+        if not available and not owned:
+            continue
+        target = available.pop(0) if available else None
+        new_state = '6' if target else '0'
+        if target:
+            layout = main[1][:first.start(1)] + target + main[1][first.end(1):]
+            if not layout.endswith('\n'):
+                layout += pad_newline
+            if section:
+                content = content[:section.start(1)] + layout + content[section.end(1):]
+            else:
+                content = content.rstrip('\r\n') + pad_newline + f'[GCPad{i + 1}]' + pad_newline + layout
+        else:
+            layout = section[1]
+        if port:
+            body = body[:port.start(1)] + new_state + body[port.end(1):]
+        else:
+            body = body.rstrip('\r\n') + ini_newline + f'SIDevice{i} = {new_state}' + ini_newline
+        updates[key] = dict(layout=fingerprint(layout), state=new_state)
+    updated = ini[:core.start(1)] + body + ini[core.end(1):]
+    if content != base or updated != ini:
+        if mappings.read_bytes() != base.encode() or settings.read_bytes() != ini.encode():
+            return
+        if content != base:
+            atomic_text(mappings, content)
+        if updated != ini:
+            atomic_text(settings, updated)
+    if updates != previous:
+        atomic_text(marker, json.dumps(updates))
 
 
 def atomic_text(path, text):
@@ -177,6 +269,7 @@ def configure(pads, gc, env):
         selected = choose_gc(pads)
         for folder in ('.config/dolphin-emu', '.var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu'):
             bind_gc(Path.home() / folder, selected)
+            bind_extra_gc(Path.home() / folder, gc_slots(pads))
         return selected
     # Only suppress a second raw Deck device when Steam is already delivering
     # a virtual gamepad. External controllers still hot-plug through SDL.

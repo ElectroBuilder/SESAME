@@ -218,7 +218,7 @@ public partial class OptimizerPage : UserControl
                 $"{selected.Count(g => !g.HasArtwork)} without covers. Includes selections outside this view. " +
                 "Steam may pause while SESAME writes shortcuts, artwork and collections.";
             msg += NativeRecomp.SyncNotice(selected);
-            if (selected.Any(g => g.SystemId == "wii" && DolphinInput.IsBound(g)))
+            if (selected.Any(g => !g.UseRecomp && g.SystemId == "wii" && DolphinInput.IsBound(g)))
                 msg += "\n\n" + DolphinInput.DutchGyroHint;
             var ok = await ConfirmWindow.Ask(owner, "Sync to Steam", msg);
             if (!ok) return;

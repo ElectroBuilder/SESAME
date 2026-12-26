@@ -13,7 +13,8 @@ public static class RecompDirectory
     private const string Source = "https://raw.githubusercontent.com/wangxiaoxiang5599/recompiled-games-list/main/data/recompiled-games.json";
     private const string GitHub = "https://github.com/";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static readonly HttpClient Http = new() { MaxResponseContentBufferSize = 3_000_000, Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
+        { MaxResponseContentBufferSize = 3_000_000, Timeout = TimeSpan.FromSeconds(8) };
     private static readonly SemaphoreSlim RefreshLock = new(1, 1);
     private static string Cache => AppDataPaths.Combine("recomp-directory.json");
     private static string Offline => AppDataPaths.Combine("recomp-offline");
@@ -66,8 +67,14 @@ public static class RecompDirectory
         (game.NativeUpgrade || Update(r.Repo) != null);
 
     internal static string? Update(string repo) => Current.Releases.GetValueOrDefault(repo);
-    public static string ButtonText => (Current.Changed.Length + Current.Releases.Count) is var n && n > 0
-        ? $"Recomps ({n})" : "Recomps";
+    public static string ButtonText
+    {
+        get
+        {
+            var n = Current.Changed.Length + Current.Releases.Count;
+            return n > 0 ? $"Recomps ({n})" : "Recomps";
+        }
+    }
     public static string Status
     {
         get
@@ -97,8 +104,8 @@ public static class RecompDirectory
         }
         foreach (var item in entries.Entries)
         {
-            if (item.Repo != null && recipes.Contains(item.Repo)) continue;
             bool changed = entries.Changed.Contains(item.Id);
+            if (!changed && item.Repo != null && recipes.Contains(item.Repo)) continue;
             var platforms = string.Join(", ", item.Platforms);
             var link = item.Repo == null || item.Stage is "Offline" or "Taken down" ? null : GitHub + item.Repo;
             rows.Add(new Row($"{item.Console}  ·  {item.Game}  ·  {item.Stage}" + (changed ? "  ·  New / changed" : ""),
@@ -157,6 +164,18 @@ public static class RecompDirectory
         return ParseTag(tag) is { } a && ParseTag(pinned) is { } b && a > b;
     }
 
+    internal static string ReleaseTag(string repo, Uri? location)
+    {
+        var prefix = GitHub + repo + "/releases/tag/";
+        if (location is not { IsAbsoluteUri: true } ||
+            !location.AbsoluteUri.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("No release for this repository.");
+        var tag = location.AbsoluteUri[prefix.Length..];
+        if (!Regex.IsMatch(tag, @"\A(?:launcher-)?v?\d+\.\d+(?:\.\d+){0,2}\z"))
+            throw new InvalidDataException("Unsupported release version.");
+        return tag;
+    }
+
     public static async Task RefreshAsync(bool force = false)
     {
         if (!force && !AutoCheck) return;
@@ -169,15 +188,19 @@ public static class RecompDirectory
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
             var token = timeout.Token;
             using var slots = new SemaphoreSlim(3);
-            async Task<string> Fetch(string url)
+            async Task<string> Fetch(string? repo)
             {
                 await slots.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
-                    using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                    using var request = repo == null ? new HttpRequestMessage(HttpMethod.Get, Source)
+                        : new HttpRequestMessage(HttpMethod.Head, GitHub + repo + "/releases/latest");
                     request.Headers.UserAgent.ParseAdd("SESAME-Deck/1.0");
                     using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+                    if (repo != null && (int)response.StatusCode is 301 or 302 or 307 or 308)
+                        return ReleaseTag(repo, response.Headers.Location);
                     response.EnsureSuccessStatusCode();
+                    if (repo != null) throw new InvalidDataException("Missing release redirect.");
                     return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
                 }
                 finally { slots.Release(); }
@@ -187,14 +210,13 @@ public static class RecompDirectory
             {
                 try
                 {
-                    using var d = JsonDocument.Parse(await Fetch($"https://api.github.com/repos/{r.Repo}/releases/latest").ConfigureAwait(false));
-                    var tag = d.RootElement.GetProperty("tag_name").GetString();
+                    var tag = await Fetch(r.Repo).ConfigureAwait(false);
                     return (r.Repo, Newer(tag, r.Tag) ? tag : null, false);
                 }
                 catch (Exception) { return (r.Repo, s.Releases.GetValueOrDefault(r.Repo), true); }
             }
 
-            var feed = Fetch(Source);
+            var feed = Fetch(null);
             var checks = Task.WhenAll(NativeRecomp.Catalog.Values.DistinctBy(r => r.Repo).Select(Latest));
             var next = s with { Attempt = now, Unavailable = 0 };
             try

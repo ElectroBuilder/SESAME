@@ -77,6 +77,7 @@
   },
   "luigi": {
     "system": "gc",
+    "revision": 2,
     "title": "Luigi's Mansion",
     "region": "USA / Europe / Japan ISO, GCM, RVZ or WIA",
     "ids": [
@@ -95,7 +96,8 @@
       "LuigisMansionRecompiled-linux-x86_64/llvm/lib/libxml2.so.2": "llvm/lib/libxml2.so.2",
       "LuigisMansionRecompiled-linux-x86_64/README.txt": "README.txt",
       "LuigisMansionRecompiled-linux-x86_64/llvm/bin/clang": "llvm/bin/clang",
-      "LuigisMansionRecompiled-linux-x86_64/llvm/bin/ld.lld": "llvm/bin/ld.lld"
+      "LuigisMansionRecompiled-linux-x86_64/llvm/bin/ld.lld": "llvm/bin/ld.lld",
+      "LuigisMansionRecompiled-linux-x86_64/pipelines.bin": "pipelines.bin"
     },
     "players": 1,
     "controls": "Dual sticks. Disc compilation on first launch.",
@@ -103,7 +105,7 @@
       "llvm/bin/clang",
       "llvm/bin/ld.lld"
     ],
-    "payload": "64df59c000eed0aeff438fb0dbf67b015fc6c87d91a9c063e3d2a11f9b673173"
+    "payload": "d67dc2fb2adbb9615e64958d364699b9f9feadaa166d5a6fc6e35f2842ef20cd"
   },
   "ie2firestorm": {
     "system": "nds",
