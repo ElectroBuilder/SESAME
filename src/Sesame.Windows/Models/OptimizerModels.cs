@@ -62,6 +62,7 @@ public sealed class OptimizerGame : INotifyPropertyChanged
     public bool Ready => CanSelect && (UseRecomp || (!string.IsNullOrWhiteSpace(Target) &&
         (!HasLaunchChoices || !string.IsNullOrEmpty(ChosenLaunch))));
     public string RecompId { get; set; } = "";
+    public PortProfile? Generated { get; set; }
     public bool NativeUpgrade { get; set; }
     public bool HasRecomp => NativeRecomp.Match(this) != null;
     private bool? _preferNative;

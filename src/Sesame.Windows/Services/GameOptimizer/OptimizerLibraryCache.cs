@@ -47,6 +47,7 @@ public sealed class OptimizerCacheEntry
     public bool IsTranslation { get; set; }
     public bool LaunchLocked { get; set; }
     public string RecompId { get; set; } = "";
+    public PortProfile? Generated { get; set; }
     public bool NativeUpgrade { get; set; }
     public bool? PreferNative { get; set; }
     public bool AutoGamepads { get; set; } = true;
@@ -186,6 +187,7 @@ public static class OptimizerLibraryCache
         IsTranslation = game.IsTranslation,
         LaunchLocked = game.LaunchLocked,
         RecompId = game.RecompId,
+        Generated = game.Generated,
         NativeUpgrade = game.NativeUpgrade,
         PreferNative = game.PreferNative,
         AutoGamepads = game.AutoGamepads,
@@ -244,6 +246,7 @@ public static class OptimizerLibraryCache
             IsTranslation = e.IsTranslation,
             LaunchLocked = e.LaunchLocked,
             RecompId = e.RecompId,
+            Generated = e.Generated,
             NativeUpgrade = e.NativeUpgrade,
             PreferNative = e.PreferNative,
             AutoGamepads = e.AutoGamepads,

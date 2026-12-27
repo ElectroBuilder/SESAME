@@ -7,7 +7,7 @@ using Sesame.Models;
 
 namespace Sesame.Services.GameOptimizer;
 
-/// <summary>Only embedded, version-pinned recipes can select a Linux executable.</summary>
+/// <summary>Fixed game adapters and explicitly selected, digest-pinned Linux release profiles.</summary>
 public static class NativeRecomp
 {
     internal sealed record Recipe(string Title, string Region, string Repo, string Tag, string Sha256,
@@ -43,8 +43,19 @@ public static class NativeRecomp
         JsonSerializer.Deserialize<Dictionary<string, Recipe>>(JsonSerializer.Serialize(Profiles), new JsonSerializerOptions
             { PropertyNameCaseInsensitive = true })!;
 
-    internal static Recipe? Match(OptimizerGame game) =>
-        game.IsRom && Catalog.TryGetValue(game.RecompId, out var port) && game.SystemId == port.System ? port : null;
+    internal static Recipe? Match(OptimizerGame game)
+    {
+        if (!game.IsRom) return null;
+        if (game.Generated is { IsValid: true } p)
+        {
+            if (p.BaseId.Length > 0)
+                return game.RecompId == p.BaseId && Catalog.TryGetValue(p.BaseId, out var adapter) && adapter.System == game.SystemId
+                    ? adapter with { Tag = p.Tag, Sha256 = p.Sha256, Revision = 1 } : null;
+            return new Recipe(p.Title, p.Console, p.Repo, p.Tag, p.Sha256, "generated", 0,
+                "Generated profile. The port may ask for game files on first launch.");
+        }
+        return Catalog.TryGetValue(game.RecompId, out var port) && game.SystemId == port.System ? port : null;
+    }
 
     internal static bool NeedsUpgrade(SteamShortcut shortcut, OptimizerGame game) =>
         IsNative(shortcut) && Match(game) is { } recipe &&
@@ -56,13 +67,17 @@ public static class NativeRecomp
             return "Local game · SESAME checks Linux executables on sync. The game manages its own data and player slots.";
         if (!game.IsRom) return "";
         if (Match(game) is { } recipe)
-            return $"{recipe.Title} ({recipe.Region}) · {recipe.Repo} {recipe.Tag}\nLinux x64 · " +
+            return $"{recipe.Title} ({recipe.Region}) · {recipe.Repo} {recipe.Tag}\n" +
+                   (game.Generated?.LegacyLinux == true ? "Linux x86 · " : "Linux x64 · ") +
                    (recipe.System == "n64" ? "Vulkan · Auto resolution · " : "Keep original dump · ") +
                    (recipe.Players == 0 ? "" : recipe.Players == 1 ? "1 local player. " : $"Up to {recipe.Players} local players. ") +
                    recipe.Controls + (game.NativeUpgrade ? "\nSync to switch to this packaged version." : "") +
-                   (RecompDirectory.Update(recipe.Repo) is { } newer ? $"\nUpstream {newer} found. Awaiting a verified profile." : "");
+                   (PortReleases.Updated(recipe.Repo, recipe.Tag) is { } next ? $"\nUpdate available · {next.Tag}. Choose it in Recomps." :
+                    RecompDirectory.Update(recipe.Repo) is { } newer && newer != recipe.Tag ? $"\nUpstream {newer} found. Linux package unconfirmed." : "");
         if (game.RecompId.StartsWith('!') && Catalog.TryGetValue(game.RecompId[1..], out var other))
             return $"Native version needs an unmodified {other.Region} dump of {other.Title}. This file does not match.";
+        if (RecompDirectory.Suggest(game) is { } pick)
+            return "Title match only · " + pick.Label + "\nSelect native to install this port. It may ask for your files on first launch.";
         return game.RecompId == "?" ? "Native check unavailable. Rescan with Python 3 on the Deck."
             : RecompDirectory.Candidate(game) is { } project
                 ? $"Possible project · {project.Project} ({project.Stage}). No verified install for this file. See Recomps."
@@ -83,10 +98,14 @@ public static class NativeRecomp
     {
         var count = selected.Count(g => g.UseRecomp);
         var pads = selected.Count(g => g.ManageGamepads && g.AutoGamepads);
+        var releases = selected.Where(g => g.UseRecomp && g.Generated != null)
+            .Select(g => $"{g.Generated!.Repo} {g.Generated.Tag}" + (g.Generated.LocalOnly ? " (local file)" : "")).Distinct().ToList();
         return (count > 0
-            ? $"\n\nNative builds selected: {count}. SESAME downloads these from the projects on GitHub. " +
+            ? $"\n\nNative builds selected: {count}. SESAME uses project releases from GitHub or your local packages. " +
               "ROMs stay local. Native saves are separate from emulator saves."
-            : "") + (pads > 0 ? $"\nShortcuts with automatic Steam Input: {pads}." : "");
+            : "") + (releases.Count > 0 ? "\nThird-party Linux packages. Trust these publishers before launching:\n" +
+                string.Join("\n", releases.Take(6)) + (releases.Count > 6 ? $"\n+ {releases.Count - 6} more" : "") : "") +
+            (pads > 0 ? $"\nShortcuts with automatic Steam Input: {pads}." : "");
     }
 
     internal static bool IsNative(SteamShortcut shortcut) =>
@@ -101,7 +120,7 @@ public static class NativeRecomp
     internal static (string Exe, string StartDir, string LaunchOptions) Launch(OptimizerGame game, string home)
     {
         var recipe = Match(game) ?? throw new InvalidOperationException("No matching native release.");
-        var folder = DeckClient.Combine(home, $".local/share/sesame/recomp/{game.RecompId}/{recipe.InstallFolder}");
+        var folder = DeckClient.Combine(home, $".local/share/sesame/recomp/{game.Generated?.Folder ?? game.RecompId}/{recipe.InstallFolder}");
         return LaunchComposer.ForSteam(SteamCrc.Quote(folder + "/sesame-recomp"), folder,
             Marker(game.RomPath) + (game.AutoGamepads ? "" : " --manual"));
     }
@@ -137,15 +156,28 @@ public static class NativeRecomp
     internal static void Install(DeckClient client, OptimizerGame game)
     {
         if (!game.UseRecomp) throw new InvalidOperationException("Select a supported native release.");
-        var profile = new Dictionary<string, JsonElement> { [game.RecompId] = Profiles[game.RecompId] };
-        var result = Run<string>(client, 480, "install", profile, game.RecompId, game.RomPath, PadScript());
+        var key = game.Generated?.Folder ?? game.RecompId;
+        var profile = new Dictionary<string, JsonElement>();
+        if (game.Generated is { } p)
+        {
+            PortReleases.Verify(p).GetAwaiter().GetResult();
+            profile[key] = JsonSerializer.SerializeToElement(new
+            {
+                generated = true, repo = p.Repo, tag = p.Tag, asset = p.Asset, sha256 = p.Sha256,
+                adapter = p.BaseId == "" ? (JsonElement?)null : Profiles[p.BaseId]
+            });
+        }
+        else profile[key] = Profiles[key];
+        var result = Run<string>(client, game.Generated != null ? 1200 : 480, "install", profile, key, game.RomPath, PadScript());
         if (result != "installed") throw new InvalidOperationException(result);
     }
 
     private static T Run<T>(DeckClient client, int timeout, string action, Dictionary<string, JsonElement> profiles,
         params string[] args)
     {
-        var argv = new[] { Resource("recomp.py"), action, JsonSerializer.Serialize(profiles) }.Concat(args);
+        var script = Resource("recomp.py");
+        if (action == "install") script = script.Replace("# SESAME_PORT_INSTALLER", Resource("port-install.py"));
+        var argv = new[] { script, action, JsonSerializer.Serialize(profiles) }.Concat(args);
         var output = client.Execute("python3 -c " + string.Join(" ", argv.Select(DeckClient.ShQuote)), timeout);
         var line = output.Split('\n').LastOrDefault(s => s.StartsWith("SESAME:", StringComparison.Ordinal));
         if (line != null && JsonSerializer.Deserialize<T>(line[7..]) is { } result) return result;

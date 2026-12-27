@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0 — 2026-12-27
+
+Install on Steam Deck or Windows from **Settings → Updates**. Go to **Library → Recomps → Install profiles**, choose a game file or a new Steam tile, then select **Add to sync**. Review your selection and confirm **Sync to Steam**.
+
+### Native Linux games
+
+- Generate installation profiles from compatible GitHub releases across consoles. The bundled directory covers 498 projects with profiles for 240, including experimental builds. A profile identifies an installation method. Compatibility and controller support vary by game.
+- Check for new projects and releases during library scans. Use **Check release** for a single project. Review the publisher before installing or updating a game.
+- Verify downloads, check Linux launchers and keep previous version folders when installing updates. Keep your original game data and back up your saves before switching versions.
+- Start in Desktop Mode if a port needs a file picker, additional tools or first-run setup. See the [installation guide](https://github.com/ElectroBuilder/SESAME/blob/v0.14.0/docs/native-recomps.md) and [project list](https://github.com/ElectroBuilder/SESAME/blob/v0.14.0/docs/recomp-audit.csv) for requirements.
+
 ## 0.13.1 — 2026-12-26
 
 Update SESAME on Windows and Steam Deck from **Settings → Updates**. Sync affected games to Steam again to refresh their shortcuts and controller scripts. Restart the game after changing controllers.

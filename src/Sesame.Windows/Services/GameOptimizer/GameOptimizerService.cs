@@ -111,13 +111,15 @@ public static class GameOptimizerService
                 Detail = detail,
                 Indeterminate = true
             }));
-        foreach (var extra in ExtraShortcuts.Scan(client, steam, ExtraScanMode.All, extraProgress))
+        foreach (var extra in ExtraShortcuts.Scan(client, steam, ExtraScanMode.All, extraProgress)
+                     .Concat(OptimizerPicks.StandalonePorts()))
         {
             OptimizerPicks.Apply(extra);
             var existing = ResolveExistingShortcut(steam, extra);
             if (existing is not null)
             {
                 extra.InSteam = SteamShortcuts.IsOwned(existing);
+                if (extra.Generated != null) extra.NativeUpgrade = NativeRecomp.NeedsUpgrade(existing, extra);
                 extra.SteamAppId = extra.InSteam ? existing.AppId : extra.SteamAppId;
                 extra.Status = extra.InSteam ? "In Steam" : "External shortcut";
             }
@@ -273,7 +275,7 @@ public static class GameOptimizerService
         var wrapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var game in selected)
         {
-            if (!game.IsRom || game.UseRecomp) continue;
+            if (!game.IsRom || game.UseRecomp || game.SystemId == "ports") continue;
             var profile = SystemCatalog.FromFolder(game.FolderName)
                           ?? SystemCatalog.All.FirstOrDefault(p => p.Id == game.SystemId)
                           ?? SystemCatalog.Unknown(game.FolderName);

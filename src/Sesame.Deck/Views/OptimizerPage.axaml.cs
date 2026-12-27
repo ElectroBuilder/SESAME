@@ -153,7 +153,6 @@ public partial class OptimizerPage : UserControl
                 else StatusChanged?.Invoke(p.Detail);
             });
             OptimizerPicks.CurrentKey = session.Client.ActiveProfile?.Host ?? "local";
-            _ = CheckDirectoryAsync();
             var (snapshot, games) = await Task.Run(() =>
             {
                 var files = RomScan.ListFiles(session.Client, session.Catalog);
@@ -161,6 +160,7 @@ public partial class OptimizerPage : UserControl
             });
             if (generation != _generation || !session.Connected) return;
             Replace(games);
+            _ = CheckDirectoryAsync();
             Persist();
             _ = PrefetchAsync(false);
             if (LibraryScanned != null) await LibraryScanned(snapshot, games);
@@ -370,7 +370,7 @@ public partial class OptimizerPage : UserControl
         LaunchButton.IsVisible = game.HasLaunchChoices && !game.OptimizeLocked;
         RecompInfo.Text = NativeRecomp.Description(game);
         RecompInfo.IsVisible = !string.IsNullOrEmpty(RecompInfo.Text);
-        NativeBox.IsVisible = game.HasRecomp && game.CanSelect;
+        NativeBox.IsVisible = game.CanSelect && (game.HasRecomp || RecompDirectory.Suggest(game) != null);
         NativeBox.IsChecked = game.UseRecomp;
         GamepadsBox.IsVisible = game.ManageGamepads && game.CanSelect;
         GamepadsBox.IsChecked = game.AutoGamepads;
@@ -387,7 +387,7 @@ public partial class OptimizerPage : UserControl
     {
         try
         {
-            await RecompDirectory.RefreshAsync();
+            await RecompDirectory.RefreshAsync(installed: _games.Select(g => g.Generated).OfType<PortProfile>().ToList());
             RecompButton.Content = RecompDirectory.ButtonText;
             if (StateFilter.SelectedIndex is 8 or 9) RefreshView();
             else if (Current is { } game) RecompInfo.Text = NativeRecomp.Description(game);
@@ -398,7 +398,16 @@ public partial class OptimizerPage : UserControl
     private async void Recomps_Click(object? sender, RoutedEventArgs e)
     {
         if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        await new RecompWindow().ShowDialog(owner);
+        var window = new RecompWindow(_games.ToList(), DeckSession.Current.Connected && !_busy);
+        await window.ShowDialog(owner);
+        if (window.Queued is { } game)
+        {
+            if (!_games.Contains(game)) UpsertManual(game);
+            else Persist();
+            ShowFilter(7);
+            ActiveList.SelectedItem = game;
+            Hint.Text = game.DisplayName + " queued. Review selection, then Sync to Steam.";
+        }
         RecompButton.Content = RecompDirectory.ButtonText;
         RefreshView();
     }
@@ -424,6 +433,8 @@ public partial class OptimizerPage : UserControl
         if (_busy || Current is not { CanSelect: true } game) return;
         if (sender == NativeBox)
         {
+            if (NativeBox.IsChecked == true && !game.HasRecomp && RecompDirectory.Suggest(game) is { } plan)
+                PortProfile.Choose(game, plan);
             game.PreferNative = NativeBox.IsChecked == true;
             game.Selected = game.Ready;
         }

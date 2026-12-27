@@ -152,6 +152,8 @@ jobs:
           python3 .github/scripts/changelog_section.py "$VERSION" > release-notes.md
           for pkg in pack/windows pack/linux-x64; do
             cp README.md CHANGELOG.md LICENSE "$pkg/"
+            mkdir -p "$pkg/docs"
+            cp docs/native-recomps.md docs/recomp-audit.csv "$pkg/docs/"
             test -s "$pkg/Renderer/FFLResHigh.dat"
             test -s "$pkg/Renderer/fs/content/body_models.csv"
           done

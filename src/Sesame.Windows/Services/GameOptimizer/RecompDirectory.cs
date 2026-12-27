@@ -37,11 +37,15 @@ public static class RecompDirectory
 
     public sealed record Row(string Title, string Details, string? Link, bool IsNew, bool HasUpdate, bool Ready, bool Linux)
     {
+        public string Adapter { get; init; } = "";
+        public PortProfile? Profile { get; init; }
+        public Entry? Project { get; init; }
+        public bool CanCheck => Adapter != "" || Project != null && PortReleases.Project(Project) != null;
         public override string ToString() => Title;
     }
 
     private sealed record Snapshot(Entry[] Entries, Dictionary<string, string> Releases, string[] Changed,
-        DateTimeOffset Checked, DateTimeOffset Attempt, int Unavailable)
+        DateTimeOffset Checked, DateTimeOffset Attempt, int Unavailable, int Cursor = 0)
     {
         private Dictionary<string, Entry>? _index;
         internal Entry? Find(string key) => (_index ??= Entries.GroupBy(e => IndexKey(e.Console, e.Game))
@@ -63,15 +67,55 @@ public static class RecompDirectory
         return Current.Find(IndexKey(ConsoleName(game.SystemId), LibraryManager.SearchTitle(game.DisplayName)));
     }
 
+    public static bool Suggested(Row row, OptimizerGame game) => row.Adapter != "" ||
+        game.Generated != null && game.Generated.Repo == row.Profile?.Repo ||
+        row.Project != null && IndexKey("", LibraryManager.SearchTitle(game.DisplayName)) == IndexKey("", row.Project.Game);
+
+    public static List<OptimizerGame> Sources(Row row, IEnumerable<OptimizerGame> games) =>
+        games.Where(g => g.IsRom && g.CanSelect &&
+            (row.Adapter != "" ? g.RecompId == row.Adapter && NativeRecomp.Catalog.TryGetValue(row.Adapter, out var r)
+                && g.SystemId == r.System :
+                row.Profile != null && (g.Generated?.Repo == row.Profile.Repo ||
+                g.SystemId != "ports" && (row.Profile.Console == "Other" ||
+                    ConsoleName(g.SystemId).Equals(row.Profile.Console, StringComparison.OrdinalIgnoreCase)))))
+            .OrderByDescending(g => g.Generated?.Repo == row.Profile?.Repo && g.Generated != null)
+            .ThenByDescending(g => Suggested(row, g)).ThenBy(g => g.DisplayName).ToList();
+
+    public static OptimizerGame Queue(Row row, OptimizerGame? game)
+    {
+        if (!row.Ready || game != null && Sources(row, [game]).Count != 1)
+            throw new InvalidOperationException("Choose a compatible source.");
+        if (row.Profile is { IsValid: true } plan)
+        {
+            if (game == null && row.Adapter != "") throw new InvalidOperationException("Scan this game first.");
+            game ??= PortProfile.Standalone(plan);
+            PortProfile.Choose(game, plan);
+        }
+        else if (game != null && row.Adapter != "")
+        {
+            game.Generated = null;
+            game.PreferNative = true;
+            game.Selected = true;
+        }
+        else throw new InvalidOperationException("No valid release profile.");
+        return game;
+    }
+
+    public static PortProfile? Suggest(OptimizerGame game) => Candidate(game) is { } e &&
+        !NativeRecomp.Catalog.Values.Any(r => r.Repo.Equals(e.Repo, StringComparison.OrdinalIgnoreCase))
+        ? PortReleases.Find(e) : null;
+
     public static bool HasUpdate(OptimizerGame game) => NativeRecomp.Match(game) is { } r &&
-        (game.NativeUpgrade || Update(r.Repo) != null);
+        (game.NativeUpgrade || PortReleases.Updated(r.Repo, r.Tag) != null || Newer(Update(r.Repo), r.Tag) ||
+         game.Generated != null && Current.Entries.Any(e => PortReleases.Project(e) == r.Repo &&
+            Newer(PortReleases.Find(e)?.Tag, r.Tag)));
 
     internal static string? Update(string repo) => Current.Releases.GetValueOrDefault(repo);
     public static string ButtonText
     {
         get
         {
-            var n = Current.Changed.Length + Current.Releases.Count;
+            var n = Current.Changed.Length + Current.Releases.Count + PortReleases.UpdateCount();
             return n > 0 ? $"Recomps ({n})" : "Recomps";
         }
     }
@@ -82,45 +126,88 @@ public static class RecompDirectory
             var s = Current;
             var age = s.Checked == Epoch ? "Offline list" : $"List checked {s.Checked.LocalDateTime:g}";
             var failed = s.Unavailable > 0 ? $" · {s.Unavailable} checks unavailable, kept prior data" : "";
-            return $"{age} · {s.Entries.Length} projects · {s.Changed.Length} new/changed · {s.Releases.Count} newer releases{failed}";
+            return $"{age} · {s.Entries.Length} projects · {s.Changed.Length} new/changed · {s.Releases.Count + PortReleases.UpdateCount()} newer releases{failed}";
         }
     }
 
-    public static readonly string[] Filters = ["All projects", "Install profiles", "New / changed", "New releases", "Linux listed"];
+    public static readonly string[] Filters =
+        ["All projects", "Install profiles", "New / changed", "New releases", "Linux listed", "Generated profiles", "Needs review"];
 
     public static List<Row> Browse(string? query, int filter)
     {
         var entries = Current;
         var rows = new List<Row>();
         var recipes = NativeRecomp.Catalog.Values.ToLookup(r => r.Repo, StringComparer.OrdinalIgnoreCase);
-        foreach (var recipe in NativeRecomp.Catalog.Values)
+        foreach (var (key, recipe) in NativeRecomp.Catalog)
         {
-            var update = entries.Releases.GetValueOrDefault(recipe.Repo);
+            var profile = PortReleases.Updated(recipe.Repo, recipe.Tag);
+            var update = profile?.Tag ?? entries.Releases.GetValueOrDefault(recipe.Repo);
+            if (update != null && !Newer(update, recipe.Tag)) update = null;
             rows.Add(new Row($"{ConsoleName(recipe.System)}  ·  {recipe.Title}  ·  {recipe.Tag}" +
                 (update != null ? $"  →  {update}" : ""),
-                $"Linux x64  ·  {recipe.Repo}\nScan a matching dump ({recipe.Region}) and sync from the library. {recipe.Controls}" +
-                (update != null ? $"\nUpstream {update} found. Only {recipe.Tag} is verified for installation." : ""),
-                GitHub + recipe.Repo + "/releases", false, update != null, true, true));
+                $"Game adapter  ·  {recipe.Repo}\nScan a matching dump ({recipe.Region}). {recipe.Controls}" +
+                (profile != null ? $"\nGenerated update · {profile.Asset}" :
+                    update != null ? "\nNo compatible Linux update confirmed yet." : ""),
+                GitHub + recipe.Repo + "/releases", false, update != null, true, true)
+                { Adapter = key, Profile = profile == null ? null : profile with { BaseId = key } });
         }
         foreach (var item in entries.Entries)
         {
             bool changed = entries.Changed.Contains(item.Id);
-            if (!changed && item.Repo != null && recipes.Contains(item.Repo)) continue;
-            var platforms = string.Join(", ", item.Platforms);
-            var link = item.Repo == null || item.Stage is "Offline" or "Taken down" ? null : GitHub + item.Repo;
-            rows.Add(new Row($"{item.Console}  ·  {item.Game}  ·  {item.Stage}" + (changed ? "  ·  New / changed" : ""),
-                $"{item.Project}  ·  {item.Method}  ·  {platforms}\nDirectory only. Linux tags can include Wine or source builds. Controller support unverified.",
-                link, changed, false, false, item.Platforms.Contains("Linux")));
+            if (item.Repo != null && recipes.Contains(item.Repo)) continue;
+            var profile = PortReleases.Find(item);
+            var origin = PortReleases.Project(item);
+            var project = origin ?? item.Repo;
+            var link = project == null || item.Stage is "Offline" or "Taken down" ? null : GitHub + project;
+            var description = $"{item.Project}  ·  {item.Method}  ·  {string.Join(", ", item.Platforms)}";
+            bool newer = profile != null && PortReleases.IsNewRelease(item, profile);
+            if (profile != null)
+            {
+                var behavior = profile.LocalOnly ? $"Local package only. Put your copy in ~/Downloads/{profile.Asset} on the Deck."
+                    : profile.LegacyLinux ? "May require 32-bit Linux libraries on the Deck. Supply original data at first launch."
+                    : profile.Repo == "elmasas/lcs-recomp" && profile.Asset.StartsWith("lcs-recomp-f1371")
+                        ? "Source build. Needs CMake, Ninja, glslang, SDL2, Vulkan and FFmpeg development files. Put prepared data in ~/Games/LCSNative/game."
+                    : profile.Repo == "AmarilloNL/ssx-recomp" ? "First launch in Desktop Mode builds from your ISO using the project installer."
+                    : profile.Repo == "literalynn/BurnoutDominatorReversed" ? "Requires Python 3.11+, CMake, Ninja, a compiler and Linux development libraries. First launch builds the installer."
+                    : profile.Repo == "AsobiCodes/rac-rs"
+                    ? "The project's installer runs on first launch. It may download build tools."
+                    : profile.Asset.Contains("Flatpak", StringComparison.OrdinalIgnoreCase)
+                        ? "First launch installs a per-user Flatpak. Its runtime must be available."
+                        : "Package checked during sync. The port may ask for your files on first launch.";
+                description = profile.Label + "\n" + behavior + " Controller support depends on this port.";
+            }
+            else description += "\n" + (origin != null
+                ? "No unambiguous Linux package yet. Check this project for another release."
+                : "No automatic Linux installer. See the project for platform and data requirements.");
+            rows.Add(new Row($"{item.Console}  ·  {item.Game}  ·  {item.Stage}" +
+                (profile != null ? $"  ·  Linux {profile.Tag}" : "") + (changed ? "  ·  New / changed" : ""),
+                description, link, changed, newer, profile != null, profile != null || item.Platforms.Contains("Linux"))
+                { Profile = profile, Project = item });
         }
         var words = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return rows.Where(r => filter switch
         {
-            1 => r.Ready, 2 => r.IsNew, 3 => r.HasUpdate, 4 => r.Linux, _ => true
+            1 => r.Ready, 2 => r.IsNew, 3 => r.HasUpdate, 4 => r.Linux, 5 => r.Profile != null,
+            6 => r.Linux && !r.Ready, _ => true
         }).Where(r => words.All(word => (r.Title + " " + r.Details).Contains(word, StringComparison.OrdinalIgnoreCase)))
           .OrderByDescending(r => r.HasUpdate).ThenByDescending(r => r.Ready).ThenByDescending(r => r.IsNew)
           .ThenBy(r => r.Title).ToList();
     }
 
+    public static async Task CheckProjectAsync(Row row)
+    {
+        if (row.Project != null && PortReleases.Project(row.Project) is { } repo)
+        {
+            var p = await PortReleases.Discover(repo, row.Project.Game, row.Project.Console, null);
+            if (p == null) throw new InvalidDataException("No compatible, checksum-listed Linux package in latest release. Existing profiles kept.");
+        }
+        else if (NativeRecomp.Catalog.TryGetValue(row.Adapter, out var r))
+        {
+            var p = await PortReleases.Discover(r.Repo, r.Title, ConsoleName(r.System), null);
+            if (p == null) throw new InvalidDataException("No compatible Linux release found. Kept the game adapter.");
+        }
+        PortReleases.Save();
+    }
     internal static Entry[] Parse(string json)
     {
         var entries = JsonSerializer.Deserialize<Entry[]>(json, Json) ?? throw new InvalidDataException();
@@ -176,7 +263,7 @@ public static class RecompDirectory
         return tag;
     }
 
-    public static async Task RefreshAsync(bool force = false)
+    public static async Task RefreshAsync(bool force = false, IEnumerable<PortProfile>? installed = null)
     {
         if (!force && !AutoCheck) return;
         await RefreshLock.WaitAsync().ConfigureAwait(false);
@@ -185,7 +272,7 @@ public static class RecompDirectory
             var s = Current;
             var now = DateTimeOffset.UtcNow;
             if (!force && now - s.Attempt < TimeSpan.FromHours(s.Unavailable > 0 ? 6 : 24)) return;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             var token = timeout.Token;
             using var slots = new SemaphoreSlim(3);
             async Task<string> Fetch(string? repo)
@@ -228,10 +315,45 @@ public static class RecompDirectory
             }
             catch (Exception) { next = next with { Unavailable = 1 }; }
             var updates = await checks.ConfigureAwait(false);
+            // Rotate through the wider catalog. Always prioritize installed releases,
+            // newly listed projects and changed versions of the built-in adapters.
+            var queue = new List<(string Repo, string Title, string Console, string? Tag)>();
+            foreach (var u in updates.Where(u => !u.Failed && u.Tag != null))
+            {
+                var r = NativeRecomp.Catalog.Values.First(p => p.Repo == u.Repo);
+                queue.Add((r.Repo, r.Title, ConsoleName(r.System), u.Tag));
+            }
+            foreach (var p in installed ?? [])
+                if (p.IsValid) queue.Add((p.Repo, p.Title, p.Console, null));
+            var rotate = next.Entries.Where(e => PortReleases.Project(e) != null)
+                .OrderBy(e => e.Id, StringComparer.Ordinal).ToList();
+            var skip = Math.Max(0, s.Cursor) % Math.Max(1, rotate.Count);
+            var batch = Math.Min(force ? 48 : 24, rotate.Count);
+            foreach (var e in rotate.Where(e => next.Changed.Contains(e.Id))
+                .Concat(rotate.Skip(skip).Concat(rotate.Take(skip)).Take(batch)))
+                queue.Add((PortReleases.Project(e)!, e.Game, e.Console, null));
+            var failed = 0;
+            await Task.WhenAll(queue.DistinctBy(q => q.Repo, StringComparer.OrdinalIgnoreCase).Select(async q =>
+            {
+                try
+                {
+                    await slots.WaitAsync(token).ConfigureAwait(false);
+                    try { await PortReleases.Discover(q.Repo, q.Title, q.Console, q.Tag, token).ConfigureAwait(false); }
+                    finally { slots.Release(); }
+                }
+                catch (InvalidDataException ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+                catch (Exception ex)
+                {
+                    Interlocked.Increment(ref failed);
+                    System.Diagnostics.Debug.WriteLine(ex.Message);
+                }
+            })).ConfigureAwait(false);
+            PortReleases.Save();
             next = next with
             {
                 Releases = updates.Where(u => u.Tag != null).ToDictionary(u => u.Repo, u => u.Tag!),
-                Unavailable = next.Unavailable + updates.Count(u => u.Failed)
+                Cursor = token.IsCancellationRequested ? skip : (skip + batch) % Math.Max(1, rotate.Count),
+                Unavailable = next.Unavailable + updates.Count(u => u.Failed) + failed
             };
             _current = next;
             var tmp = Cache + "." + Guid.NewGuid().ToString("N") + ".tmp";

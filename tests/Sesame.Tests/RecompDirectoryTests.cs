@@ -1,4 +1,5 @@
 using Sesame.Models;
+using Sesame.Services;
 using Sesame.Services.GameOptimizer;
 
 namespace Sesame.Tests;
@@ -19,7 +20,8 @@ public class RecompDirectoryTests
         Assert.True(LibraryManager.Matches(game, 8, "", null));
         Assert.False(LibraryManager.Matches(game, 7, "", null));
         var profiles = RecompDirectory.Browse("", 1);
-        Assert.Equal(NativeRecomp.Catalog.Count, profiles.Count);
+        Assert.Equal(NativeRecomp.Catalog.Count, profiles.Count(r => r.Adapter != ""));
+        Assert.True(profiles.Count(row => row.Profile is { IsValid: true }) >= 210);
         Assert.All(profiles, row => Assert.StartsWith("https://github.com/", row.Link));
     }
 
@@ -135,6 +137,8 @@ public class RecompDirectoryTests
     {
         Assert.True(NativeRecomp.ControllerMappings.Split('\n').Count(l => l.Contains("platform:Linux,")) >= 750);
         Assert.DoesNotContain("MAPPINGS = ''", NativeRecomp.PadScript());
-        Assert.True(NativeRecomp.PadScript().Length + NativeRecomp.Resource("recomp.py").Length < 90000);
+        var script = NativeRecomp.Resource("recomp.py").Replace("# SESAME_PORT_INSTALLER", NativeRecomp.Resource("port-install.py"));
+        var args = DeckClient.ShQuote(script) + DeckClient.ShQuote(NativeRecomp.PadScript());
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(args) < 115_000);
     }
 }

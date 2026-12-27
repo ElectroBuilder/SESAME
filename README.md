@@ -32,7 +32,9 @@ Scan your own dumps, then open **Library → Native recomps** for installable ma
 
 **Automatic gamepads** manages Steam Input for supported shortcuts. **Check Deck controllers** shows visible SDL mappings, missing controls and known local player limits. The game controls in-session reconnection, player order and special hardware. Wii motion uses a separate Joy-Con setup.
 
-See [supported ROM versions, controller behaviour and recovery](docs/native-recomps.md).
+For other Linux ports open **Library → Recomps → Install profiles**. Choose a local game file or a new Steam tile, then **Add to sync** and **Sync to Steam**. SESAME generates profiles for compatible GitHub releases and checks for updates. Confirm a version before installing it. A port may need game data or build tools on first launch.
+
+See the [498-project package audit](docs/recomp-audit.csv) and [installation instructions, controller behaviour and recovery](docs/native-recomps.md).
 
 ## Manage games and files
 

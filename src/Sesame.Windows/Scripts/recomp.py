@@ -174,12 +174,14 @@ def scan(path, catalog):
 
 def download(game, target):
     url = 'https://github.com/{repo}/releases/download/{tag}/{asset}'.format(**game)
+    if game['repo'] == 'elmasas/lcs-recomp' and game['asset'] == 'lcs-recomp-f1371f6858ab077c6c3ad8214705c9b4f2efc10e.tar.gz':
+        url = 'https://github.com/elmasas/lcs-recomp/archive/f1371f6858ab077c6c3ad8214705c9b4f2efc10e.tar.gz'
     request = urllib.request.Request(url, headers={'User-Agent': 'SESAME-Deck'})
     with urllib.request.urlopen(request, timeout=40) as response, target.open('xb') as out:
         if not response.geturl().startswith('https://'):
             raise ValueError('Unexpected download redirect.')
         for part in iter(lambda: response.read(MIB), b''):
-            if out.tell() + len(part) > 200 * MIB:
+            if out.tell() + len(part) > (2048 if game.get('generated') else 200) * MIB:
                 raise ValueError('Release exceeds size limit.')
             out.write(part)
 
@@ -306,7 +308,12 @@ def payload_digest(directory, game):
     return digest.hexdigest()
 
 
+# SESAME_PORT_INSTALLER
+
+
 def install(root, key, game, rom, launcher):
+    if game.get('generated'):
+        return generated_install(root, key, game, rom, launcher)
     actual, data = identify(rom, {key: game})
     if actual != key:
         raise ValueError('ROM changed or does not match. Rescan the library.')

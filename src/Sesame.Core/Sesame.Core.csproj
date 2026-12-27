@@ -21,6 +21,8 @@
     <EmbeddedResource Include="..\Sesame.Windows\Data\recomps.json" LogicalName="Sesame.recomps.json" />
     <EmbeddedResource Include="..\Sesame.Windows\Data\native-ports.json" LogicalName="Sesame.native-ports.json" />
     <EmbeddedResource Include="..\Sesame.Windows\Data\recomp-directory.json" LogicalName="Sesame.recomp-directory.json" />
+    <EmbeddedResource Include="..\Sesame.Windows\Data\recomp-releases.json" LogicalName="Sesame.recomp-releases.json" />
+    <EmbeddedResource Include="..\Sesame.Windows\Scripts\port-install.py" LogicalName="Sesame.port-install.py" />
     <EmbeddedResource Include="..\Sesame.Windows\Data\linux-gamecontrollers.txt" LogicalName="Sesame.linux-gamecontrollers.txt" />
     <EmbeddedResource Include="..\Sesame.Windows\Scripts\recomp.py" LogicalName="Sesame.recomp.py" />
     <EmbeddedResource Include="..\Sesame.Windows\Scripts\sesame-pads.py" LogicalName="Sesame.sesame-pads.py" />

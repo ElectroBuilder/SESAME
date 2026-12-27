@@ -23,6 +23,7 @@ public sealed class OptimizerPick
     public string? ArtworkSource { get; set; }
     public bool LaunchLocked { get; set; }
     public bool? PreferNative { get; set; }
+    public PortProfile? Generated { get; set; }
     public bool AutoGamepads { get; set; } = true;
     public string? Target { get; set; }
     public string? StartDir { get; set; }
@@ -45,6 +46,8 @@ public static class OptimizerPicks
             return;
         game.OptimizeLocked = pick.OptimizeLocked;
         game.PreferNative = pick.PreferNative;
+        if (game.IsRom && pick.RomPath == game.RomPath && pick.Generated is { IsValid: true })
+            game.Generated = pick.Generated;
         game.AutoGamepads = pick.AutoGamepads;
         game.Selected = pick.OptimizeLocked ? false : pick.Selected;
         if (!string.IsNullOrWhiteSpace(pick.DisplayName) && AllowRename(game, pick.DisplayName))
@@ -119,6 +122,7 @@ public static class OptimizerPicks
             ArtworkSource = game.ArtworkSource,
             LaunchLocked = game.LaunchLocked,
             PreferNative = game.PreferNative,
+            Generated = game.Generated,
             AutoGamepads = game.AutoGamepads,
             Target = game.Target,
             StartDir = game.StartDir,
@@ -159,6 +163,15 @@ public static class OptimizerPicks
     }
 
     private static string Scoped(string host, string key) => host + "\n" + key;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)]
+    internal static List<OptimizerGame> StandalonePorts()
+    {
+        EnsureLoaded();
+        return _map!.Values.Where(p => p.Host == CurrentKey && p.PreferNative == true &&
+                p.Generated is { IsValid: true, BaseId: "" } g && p.RomPath == g.StandalonePath)
+            .DistinctBy(p => p.RomPath).Select(p => PortProfile.Standalone(p.Generated!)).ToList();
+    }
 
     /// <summary>
     /// Old picks indexed every Flatpak app under /usr/bin/flatpak, so Firefox/Kodi/Lutris

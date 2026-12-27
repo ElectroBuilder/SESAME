@@ -313,6 +313,88 @@ def launch_args(directory, binary, key, system, env):
     raise ValueError('Unknown native port.')
 
 
+def generated_launch(directory, binary, env):
+    """Fixed import adapters only. Neither commands nor argument lists come from the web."""
+    import subprocess
+    mode = IMPORT_MODE
+    if binary.lower().endswith('.appimage'):
+        env.setdefault('APPIMAGE_EXTRACT_AND_RUN', '1')
+    if mode == 'python':
+        return ['/usr/bin/python3', binary]
+    if mode == 'bash':
+        return ['/bin/bash', binary]
+    if mode == 'rayman':
+        stamp = directory / '.sesame-rayman-ready'
+        if not stamp.exists():
+            subprocess.run(['/bin/bash', str(Path(binary).with_name('Settings.sh'))], env=env, check=True)
+            atomic_text(stamp, 'setup')
+        return ['/bin/bash', binary]
+    if mode == 'lcs':
+        scripts = Path(binary).parent
+        exe = scripts.parents[1] / 'out/lcs-linux/lcs/LCSNative'
+        game = Path.home() / 'Games/LCSNative/game'
+        if not (game / 'EBOOT.ELF').is_file() or not (game / 'PSP_GAME').is_dir():
+            raise ValueError('Prepared game folder missing: ' + str(game))
+        if not exe.is_file():
+            subprocess.run(['/bin/bash', binary], env=env, check=True)
+        return ['/bin/bash', str(scripts / 'play_linux.sh'), str(game)]
+    if mode == 'flatpak':
+        app_id = Path(binary).stem
+        stamp = directory / '.sesame-flatpak-ready'
+        if not stamp.exists():
+            subprocess.run(['/usr/bin/flatpak', '--user', 'install', '--bundle', '--or-update',
+                            '--noninteractive', binary], check=True)
+            atomic_text(stamp, app_id)
+        return ['/usr/bin/flatpak', 'run', '--user', app_id]
+    marker = next((arg[9:] for arg in sys.argv[1:] if re.fullmatch(r'--rom-id=[0-9A-F]{64}', arg)), None)
+    if not marker:
+        raise ValueError('Missing game reference. Sync the shortcut again.')
+    config = directory.parent / 'data'
+    path = config / (marker + '.json')
+    if mode == 'ssx':
+        target = directory / 'build'
+        exe = target / 'source/dist/SSX'
+        if not exe.is_file():
+            args = ['/bin/bash', binary, '--folder', str(target), '--no-menu']
+            if path.is_file():
+                iso = Path(json.loads(path.read_text(encoding='utf-8'))[0])
+                if iso.is_absolute() and iso.is_file() and iso.suffix.lower() == '.iso':
+                    args.extend(['--iso', str(iso)])
+            subprocess.run(args, env=env, check=True)
+        if not exe.is_file():
+            raise ValueError('SSX build incomplete. Retry in Desktop Mode.')
+        os.chdir(exe.parent)
+        return [str(exe)]
+    if mode == 'setup' or not path.is_file():
+        return [binary]
+    source, _ = json.loads(path.read_text(encoding='utf-8'))
+    if not Path(source).is_absolute() or not Path(source).is_file():
+        raise ValueError('Original game file missing. Check the SD card or sync again.')
+    prepare = []
+    if mode == 'disc':
+        common = ['--disc', source, '--data-dir', str(config), '--setup-dir', str(config / 'cache/setup')]
+        prepare, play = ['--prepare'] + common, common + ['--direct']
+    elif mode == 'prepare':
+        prepare, play = ['--prepare', '--game=' + source], ['--play']
+    elif mode == 'run':
+        prepare, play = ['--prepare', source], ['--run', source]
+    elif mode == 'prepare-game':
+        prepare, play = ['--prepare', '--game', source], ['--game', source]
+    elif mode == 'game':
+        play = ['--game', source]
+    elif mode == 'path':
+        play = [source]
+    elif mode == 'rom':
+        play = ['--rom=' + source]
+    else:
+        raise ValueError('Unknown game import mode.')
+    stamp = directory / ('.prepared-' + marker)
+    if prepare and not stamp.is_file():
+        subprocess.run([binary] + prepare, env=env, check=True)
+        atomic_text(stamp, mode)
+    return [binary] + play
+
+
 def main():
     key, system, players, controls = globals().get('PROFILE', ('gc', 'gc', 0, ''))
     gc = 'BINARY' not in globals()
@@ -338,11 +420,35 @@ def main():
             pass
     if not gc:
         directory = Path(__file__).resolve().parent
-        os.chdir(directory)
         binary = str(directory / BINARY)
-        args = launch_args(directory, binary, key, system, os.environ)
-        os.execv(binary, [binary] + args)
+        os.chdir(Path(binary).parent)
+        if system == 'generated':
+            command = generated_launch(directory, binary, os.environ)
+        else:
+            command = [binary] + launch_args(directory, binary, key, system, os.environ)
+        os.execv(command[0], command)
+
+
+def show_launch_error(error):
+    # A Steam shortcut normally has no visible terminal.
+    import subprocess
+    message = str(error)[:800]
+    try:
+        log = Path.home() / '.local/share/sesame'
+        log.mkdir(exist_ok=True, parents=True)
+        atomic_text(log / 'last-port-error.txt', BINARY + '\n' + message)
+        if (os.getenv('DISPLAY') or os.getenv('WAYLAND_DISPLAY')) and Path('/usr/bin/zenity').is_file():
+            subprocess.run(['/usr/bin/zenity', '--error', '--no-markup', '--title=SESAME',
+                            '--text=Could not start this port. Try Desktop Mode for setup.\n\n' + message],
+                           timeout=120, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        if 'IMPORT_MODE' in globals():
+            show_launch_error(error)
+        raise

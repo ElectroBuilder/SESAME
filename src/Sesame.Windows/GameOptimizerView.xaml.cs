@@ -193,7 +193,6 @@ public partial class GameOptimizerView : UserControl
                 ? new Progress<OptimizeProgress>(p => Dispatcher.Invoke(() => ShowProgress(p)))
                 : new Progress<OptimizeProgress>(p => Dispatcher.Invoke(() =>
                     StatusChanged?.Invoke(string.IsNullOrEmpty(p.Detail) ? p.Title : p.Title + " — " + p.Detail)));
-            _ = CheckDirectoryAsync();
             var (snapshot, games) = await Task.Run(() =>
             {
                 var files = RomScan.ListFiles(client, catalog);
@@ -203,6 +202,7 @@ public partial class GameOptimizerView : UserControl
             if (cts.IsCancellationRequested) return;
             if (!string.Equals(CacheKey(), scanKey, StringComparison.OrdinalIgnoreCase)) return;
             ApplyScanResults(games, prefetch: true);
+            _ = CheckDirectoryAsync();
             Persist();
             if (LibraryScanned != null) await LibraryScanned(snapshot, games);
             if (cts.IsCancellationRequested) return;
@@ -607,7 +607,7 @@ public partial class GameOptimizerView : UserControl
     {
         try
         {
-            await RecompDirectory.RefreshAsync();
+            await RecompDirectory.RefreshAsync(installed: _games.Select(g => g.Generated).OfType<PortProfile>().ToList());
             RecompButton.Content = RecompDirectory.ButtonText;
             if (StateFilter.SelectedIndex is 8 or 9) RefreshView();
             else if ((GameList.SelectedItem as OptimizerGame) is { } game) RecompInfo.Text = NativeRecomp.Description(game);
@@ -617,7 +617,17 @@ public partial class GameOptimizerView : UserControl
 
     private void Recomps_Click(object sender, RoutedEventArgs e)
     {
-        new RecompWindow { Owner = Window.GetWindow(this) }.ShowDialog();
+        var window = new RecompWindow(_games.ToList(), _client?.IsConnected == true && !_busy && !_scanning)
+            { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+        if (window.Queued is { } game)
+        {
+            if (!_games.Contains(game)) UpsertManual(game);
+            else Persist();
+            ShowFilter(7);
+            GameList.SelectedItem = game;
+            HintText.Text = game.DisplayName + " queued. Review selection, then Sync to Steam.";
+        }
         RecompButton.Content = RecompDirectory.ButtonText;
         RefreshView();
     }
@@ -643,6 +653,8 @@ public partial class GameOptimizerView : UserControl
         if (_busy || GameList.SelectedItem is not OptimizerGame { CanSelect: true } game) return;
         if (sender == NativeBox)
         {
+            if (NativeBox.IsChecked == true && !game.HasRecomp && RecompDirectory.Suggest(game) is { } plan)
+                PortProfile.Choose(game, plan);
             game.PreferNative = NativeBox.IsChecked == true;
             game.Selected = game.Ready;
         }
@@ -662,7 +674,8 @@ public partial class GameOptimizerView : UserControl
         LaunchButton.Visibility = game?.HasLaunchChoices == true && !game.OptimizeLocked ? Visibility.Visible : Visibility.Collapsed;
         RecompInfo.Text = game == null ? "" : NativeRecomp.Description(game);
         RecompInfo.Visibility = RecompInfo.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        NativeBox.Visibility = game is { HasRecomp: true, CanSelect: true } ? Visibility.Visible : Visibility.Collapsed;
+        NativeBox.Visibility = game is { CanSelect: true } && (game.HasRecomp || RecompDirectory.Suggest(game) != null)
+            ? Visibility.Visible : Visibility.Collapsed;
         NativeBox.IsChecked = game?.UseRecomp == true;
         GamepadsBox.Visibility = game is { ManageGamepads: true, CanSelect: true } ? Visibility.Visible : Visibility.Collapsed;
         GamepadsBox.IsChecked = game?.AutoGamepads == true;
